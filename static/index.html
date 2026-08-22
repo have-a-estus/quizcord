@@ -2462,6 +2462,7 @@ body {
 <base target="_blank">
 <base target="_blank">
 <base target="_blank">
+<base target="_blank">
 </head>
 <body>
 <div class="nebula-blur"></div>
@@ -2972,10 +2973,10 @@ function restoreSession() {
   } else if (session.type === 'circle' && session.circleId) {
     const c = circles.find(x => x.id === session.circleId);
     if (c) {
-      selectCircle(lastSession.circleId).then(() => {
+      selectCircle(session.circleId).then(() => {
         if (session.topicId && currentCircle?.topics) {
-          const t = currentCircle.topics.find(x => x.id === lastSession.topicId);
-          if (t) selectTopic(lastSession.topicId);
+          const t = currentCircle.topics.find(x => x.id === session.topicId);
+          if (t) selectTopic(session.topicId);
         }
       });
     }
@@ -3655,10 +3656,10 @@ async function rejectFriend(fid) {
   loadData();
 }
 
-async function selectCircle(id) {
+async function selectCircle(id, forceReload = false) {
   console.log('[DEBUG] selectCircle(' + id + ') called');
   // Guard: se já está nesse círculo, não faz nada (evita duplo clique)
-  if (currentCircle && currentCircle.id === id) {
+  if (!forceReload && currentCircle && currentCircle.id === id) {
     console.log('[DEBUG] selectCircle(' + id + ') IGNORED — already in this circle');
     return;
   }
@@ -3769,31 +3770,27 @@ async function selectCircle(id) {
     </div>`;
     html_panel += `<div class="panel-category-content">`;
     voiceTopics.forEach(t => {
-      const voiceUsers = (manager.voice_users && manager.voice_users['topic:' + t.id]) || [];
       html_panel += `<div class="voice-channel" data-tid="${t.id}" onclick="joinVoiceChannel('${t.id}')">
         <span class="voice-channel-icon">&#127908;</span> ${t.name}
-        ${voiceUsers.length > 0 ? `<div class="voice-channel-users">${voiceUsers.length} <span style="font-size:10px;">&#127908;</span></div>` : ''}
       </div>`;
-      voiceUsers.forEach(u => {
-        html_panel += `<div class="voice-user-row" onclick="showMiniProfile('${u.id}', this)">
-          <img src="${u.avatar_image || '/static/cosmic_aero/alpacas/alpaca_gray.png'}" alt="">
-          <span>${u.name}</span>
-        </div>`;
-      });
     });
     html_panel += `</div>`;
   }
 
-  document.getElementById('panelContent').innerHTML = html_panel;
+  try {
+    document.getElementById('panelContent').innerHTML = html_panel;
 
-  // Show members panel on the right
-  const membersPanel = document.getElementById('membersPanel');
-  if (membersPanel) membersPanel.classList.remove('hidden');
-  const btnToggle = document.getElementById('btnToggleMembers');
-  if (btnToggle) btnToggle.style.display = 'flex';
-  const mainIcon = document.getElementById('mainHeaderIcon');
-  if (mainIcon) mainIcon.textContent = '💬';
-  renderMembersPanel(data.members);
+    // Show members panel on the right
+    const membersPanel = document.getElementById('membersPanel');
+    if (membersPanel) membersPanel.classList.remove('hidden');
+    const btnToggle = document.getElementById('btnToggleMembers');
+    if (btnToggle) btnToggle.style.display = 'flex';
+    const mainIcon = document.getElementById('mainHeaderIcon');
+    if (mainIcon) mainIcon.textContent = '💬';
+    renderMembersPanel(data.members);
+  } catch (renderErr) {
+    console.error('[selectCircle] Erro ao renderizar panel:', renderErr);
+  }
 
   if (currentCircle.topics.length && !currentTopic) {
     const firstText = currentCircle.topics.find(t => t.type === 'text');
@@ -4721,7 +4718,7 @@ async function doCreateTopic() {
   const res = await fetch(API + '/api/circles/' + currentCircle.id + '/topics', { method: 'POST', body: fd, headers: authHeader() });
   if (!res.ok) { const d = await res.json(); alert(d.detail || 'Erro'); return; }
   closeModal();
-  selectCircle(currentCircle.id);
+  selectCircle(currentCircle.id, true);
 }
 
 function handleVoiceOffer(msg) {}
