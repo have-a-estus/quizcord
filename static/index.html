@@ -1358,6 +1358,59 @@ body {
   background: rgba(239, 68, 68, 0.5);
 }
 
+/* ===== VOICE VOLUME MENU ===== */
+.voice-volume-menu {
+  position: fixed;
+  z-index: 500;
+  min-width: 180px;
+  background: rgba(10, 8, 30, 0.95);
+  backdrop-filter: blur(24px) saturate(150%);
+  border: 1px solid rgba(139, 92, 246, 0.25);
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: 0 20px 50px rgba(0,0,0,0.6), 0 0 40px rgba(139, 92, 246, 0.1);
+  animation: ctxIn 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.voice-volume-menu label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #a5b4fc;
+  margin-bottom: 8px;
+}
+.voice-volume-menu input[type="range"] {
+  -webkit-appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(139, 92, 246, 0.2);
+  outline: none;
+}
+.voice-volume-menu input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #8b5cf6, #06b6d4);
+  cursor: pointer;
+  box-shadow: 0 0 8px rgba(139, 92, 246, 0.5);
+}
+.voice-volume-menu input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #8b5cf6, #06b6d4);
+  cursor: pointer;
+  border: none;
+  box-shadow: 0 0 8px rgba(139, 92, 246, 0.5);
+}
+.voice-volume-value {
+  font-size: 11px;
+  color: #6366f1;
+  text-align: right;
+  margin-top: 6px;
+}
+
 /* ===== VOICE USERS IN PANEL ===== */
 .voice-channel.active {
   background: rgba(139, 92, 246, 0.15) !important;
@@ -4089,6 +4142,7 @@ function createPeerConnection(targetId) {
       document.body.appendChild(audioEl);
     }
     audioEl.srcObject = stream;
+    audioEl.volume = getVoiceVolume() / 100;
   };
 
   pc.onconnectionstatechange = () => {
@@ -4131,6 +4185,7 @@ function leaveVoiceChannel() {
   voiceCall.topicId = null;
   voiceCall.muted = false;
 
+  closeVoiceVolumeMenu();
   updateVoiceUI();
   renderVoiceUsers([]);
   showToast('Canal de voz', 'Você saiu da chamada', '#a78bfa');
@@ -4156,8 +4211,86 @@ function updateVoiceUI() {
       muteBtn.classList.toggle('muted', voiceCall.muted);
       muteBtn.title = voiceCall.muted ? 'Desmutar' : 'Mutar';
     }
+    const volBtn = document.getElementById('btnVoiceVolume');
+    if (volBtn) {
+      const vol = getVoiceVolume();
+      volBtn.textContent = vol === 0 ? '🔇' : vol < 50 ? '🔉' : '🔊';
+      volBtn.title = 'Volume: ' + vol + '%';
+    }
   } else {
     controls.classList.add('hidden');
+  }
+}
+
+function getVoiceVolume() {
+  const saved = localStorage.getItem('lumina_voice_volume');
+  return saved !== null ? parseInt(saved, 10) : 100;
+}
+
+function setVoiceVolume(vol) {
+  vol = Math.max(0, Math.min(100, vol));
+  localStorage.setItem('lumina_voice_volume', vol);
+  document.querySelectorAll('.voice-remote-audio').forEach(el => {
+    el.volume = vol / 100;
+  });
+  updateVoiceUI();
+}
+
+function showVoiceVolumeMenu(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  closeAnyLumina();
+  closeVoiceVolumeMenu();
+
+  const menu = document.createElement('div');
+  menu.className = 'voice-volume-menu';
+  menu.id = 'voiceVolumeMenu';
+
+  const currentVol = getVoiceVolume();
+  menu.innerHTML = `
+    <label>Volume da chamada</label>
+    <input type="range" min="0" max="100" value="${currentVol}" id="voiceVolumeSlider">
+    <div class="voice-volume-value" id="voiceVolumeValue">${currentVol}%</div>
+  `;
+
+  const btn = document.getElementById('btnVoiceVolume');
+  const rect = btn ? btn.getBoundingClientRect() : { left: e.clientX, top: e.clientY, width: 0, height: 0 };
+  let left = rect.left;
+  let top = rect.top - 110;
+  if (top < 10) top = rect.bottom + 10;
+  if (left + 200 > window.innerWidth) left = window.innerWidth - 210;
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+
+  document.body.appendChild(menu);
+
+  const slider = document.getElementById('voiceVolumeSlider');
+  const valueLabel = document.getElementById('voiceVolumeValue');
+  if (slider) {
+    slider.oninput = () => {
+      const v = parseInt(slider.value, 10);
+      setVoiceVolume(v);
+      if (valueLabel) valueLabel.textContent = v + '%';
+    };
+  }
+
+  setTimeout(() => {
+    document.addEventListener('click', closeVoiceVolumeMenuClick);
+    document.addEventListener('contextmenu', closeVoiceVolumeMenuClick);
+  }, 50);
+}
+
+function closeVoiceVolumeMenu() {
+  const menu = document.getElementById('voiceVolumeMenu');
+  if (menu) menu.remove();
+  document.removeEventListener('click', closeVoiceVolumeMenuClick);
+  document.removeEventListener('contextmenu', closeVoiceVolumeMenuClick);
+}
+
+function closeVoiceVolumeMenuClick(ev) {
+  const menu = document.getElementById('voiceVolumeMenu');
+  if (menu && !menu.contains(ev.target)) {
+    closeVoiceVolumeMenu();
   }
 }
 
@@ -5473,6 +5606,7 @@ async function submitReport() {
 </script>
 <div class="voice-controls hidden" id="voiceControls">
   <button id="btnVoiceMute" onclick="toggleVoiceMute()" title="Mutar">🎤</button>
+  <button id="btnVoiceVolume" onclick="showVoiceVolumeMenu(event)" oncontextmenu="showVoiceVolumeMenu(event); return false;" title="Volume">🔊</button>
   <button id="btnVoiceHangup" class="hangup" onclick="leaveVoiceChannel()" title="Desligar">📞</button>
 </div>
 <div class="ws-status offline" id="wsStatus" style="display:none;">
