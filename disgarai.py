@@ -321,15 +321,19 @@ class RoomManager:
     def connect(self, room_id, ws, user):
         self.rooms.setdefault(room_id, []).append(ws)
         self.user_info[ws] = user
-        self.ws_by_user[user["id"]] = ws
+        self.ws_by_user.setdefault(user["id"], []).append(ws)
 
     def disconnect(self, room_id, ws):
         if room_id in self.rooms and ws in self.rooms[room_id]:
             self.rooms[room_id].remove(ws)
         user = self.user_info.pop(ws, {})
-        self.ws_by_user.pop(user.get("id"), None)
-        if room_id in self.voice_users and user.get("id") in self.voice_users.get(room_id, {}):
-            del self.voice_users[room_id][user["id"]]
+        uid = user.get("id")
+        if uid and uid in self.ws_by_user:
+            self.ws_by_user[uid] = [w for w in self.ws_by_user[uid] if w != ws]
+            if not self.ws_by_user[uid]:
+                del self.ws_by_user[uid]
+        if room_id in self.voice_users and uid in self.voice_users.get(room_id, {}):
+            del self.voice_users[room_id][uid]
             if not self.voice_users[room_id]:
                 del self.voice_users[room_id]
         if room_id in self.rooms and not self.rooms[room_id]:
@@ -349,8 +353,7 @@ class RoomManager:
                 pass
 
     async def send_to_user(self, user_id, msg):
-        ws = self.ws_by_user.get(user_id)
-        if ws:
+        for ws in self.ws_by_user.get(user_id, []):
             try:
                 await ws.send_text(json.dumps(msg))
             except:
@@ -1238,6 +1241,13 @@ async def ws_endpoint(room_id: str, ws: WebSocket):
                     await manager.send_to_user(target, {"type": "voice_ice", "from": user["id"], "candidate": data["candidate"]})
                 continue
 
+            if mtype == "ping":
+                try:
+                    await ws.send_text(json.dumps({"type": "pong"}))
+                except:
+                    pass
+                continue
+
             if mtype == "subscribe":
                 new_room = data.get("room")
                 if new_room and new_room != room_id:
@@ -1324,6 +1334,9 @@ async def ws_endpoint(room_id: str, ws: WebSocket):
 
             content = data.get("content", "")
             file_url = data.get("file_url")
+            # Rejeita mensagens vazias (sem conteúdo e sem arquivo)
+            if (not content or not content.strip()) and not file_url:
+                continue
             db_type = "image" if file_url else "text"
 
             conn = get_db(MESSAGES_DB)
