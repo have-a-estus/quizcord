@@ -2584,6 +2584,7 @@ body {
 <base target="_blank">
 <base target="_blank">
 <base target="_blank">
+<base target="_blank">
 </head>
 <body>
 <div class="nebula-blur"></div>
@@ -2890,7 +2891,7 @@ let aboutEggTimers = [];
 let homeNavTab = 'friends';
 let pendingCount = 0;
 let currentView;
-let voiceCall = { active: false, topicId: null, ws: null, localStream: null, peerConnections: {}, muted: false };
+let voiceCall = { active: false, topicId: null, ws: null, localStream: null, screenStream: null, peerConnections: {}, muted: false, screenSharing: false, screenSharer: null };
 let lastSession = JSON.parse(localStorage.getItem('aurora_session') || '{}');
 
 const COLORS = ['#ff7b72','#a78bfa','#4ade80','#fbbf24','#60a5fa','#f472b6','#22d3ee'];
@@ -4059,6 +4060,11 @@ function joinVoiceChannel(tid) {
               createPeerConnectionAndOffer(u.id);
             }
           });
+          // Se alguém já está compartilhando tela, atualiza UI
+          if (msg.screen_sharer) {
+            voiceCall.screenSharer = msg.screen_sharer;
+            updateScreenShareUI();
+          }
         }
         else if (msg.type === 'voice_user_left') {
           renderVoiceUsers(msg.voice_users);
@@ -4073,6 +4079,12 @@ function joinVoiceChannel(tid) {
         else if (msg.type === 'voice_offer') handleVoiceOffer(msg);
         else if (msg.type === 'voice_answer') handleVoiceAnswer(msg);
         else if (msg.type === 'voice_ice') handleVoiceICE(msg);
+        else if (msg.type === 'screen_share_started') handleScreenShareStarted(msg);
+        else if (msg.type === 'screen_share_stopped') handleScreenShareStopped(msg);
+        else if (msg.type === 'screen_share_rejected') {
+          showToast('Tela', msg.reason === 'another_user_sharing' ? 'Outro usuário já está compartilhando tela' : 'Não foi possível compartilhar', '#ef4444');
+          stopScreenShareLocal();
+        }
       };
 
       vws.onclose = () => {
@@ -4119,6 +4131,11 @@ function createPeerConnection(targetId) {
       pc.addTrack(track, voiceCall.localStream);
     });
   }
+  if (voiceCall.screenStream) {
+    voiceCall.screenStream.getTracks().forEach(track => {
+      pc.addTrack(track, voiceCall.screenStream);
+    });
+  }
 
   pc.onicecandidate = (e) => {
     if (e.candidate && voiceCall.ws && voiceCall.ws.readyState === 1) {
@@ -4132,17 +4149,34 @@ function createPeerConnection(targetId) {
 
   pc.ontrack = (e) => {
     const stream = e.streams[0];
-    let audioEl = document.getElementById('voice-audio-' + targetId);
-    if (!audioEl) {
-      audioEl = document.createElement('audio');
-      audioEl.id = 'voice-audio-' + targetId;
-      audioEl.className = 'voice-remote-audio';
-      audioEl.autoplay = true;
-      audioEl.style.display = 'none';
-      document.body.appendChild(audioEl);
+    const track = e.track;
+    if (track.kind === 'audio') {
+      let audioEl = document.getElementById('voice-audio-' + targetId);
+      if (!audioEl) {
+        audioEl = document.createElement('audio');
+        audioEl.id = 'voice-audio-' + targetId;
+        audioEl.className = 'voice-remote-audio';
+        audioEl.autoplay = true;
+        audioEl.style.display = 'none';
+        document.body.appendChild(audioEl);
+      }
+      audioEl.srcObject = stream;
+      audioEl.volume = getVoiceVolume() / 100;
+    } else if (track.kind === 'video') {
+      // Stream de tela compartilhada
+      let videoEl = document.getElementById('screen-video-' + targetId);
+      if (!videoEl) {
+        videoEl = document.createElement('video');
+        videoEl.id = 'screen-video-' + targetId;
+        videoEl.className = 'screen-remote-video';
+        videoEl.autoplay = true;
+        videoEl.playsInline = true;
+        videoEl.style.display = 'none'; // será movido para o container
+        document.body.appendChild(videoEl);
+      }
+      videoEl.srcObject = stream;
+      updateScreenShareContainer();
     }
-    audioEl.srcObject = stream;
-    audioEl.volume = getVoiceVolume() / 100;
   };
 
   pc.onconnectionstatechange = () => {
@@ -4159,6 +4193,14 @@ function createPeerConnection(targetId) {
 
 function leaveVoiceChannel() {
   if (!voiceCall.active) return;
+
+  // Para screen share primeiro
+  if (voiceCall.screenSharing) {
+    stopScreenShareLocal();
+    if (voiceCall.ws && voiceCall.ws.readyState === 1) {
+      try { voiceCall.ws.send(JSON.stringify({ type: 'screen_share_stopped' })); } catch(e){}
+    }
+  }
 
   if (voiceCall.ws && voiceCall.ws.readyState === 1) {
     try { voiceCall.ws.send(JSON.stringify({ type: 'voice_leave' })); } catch(e){}
@@ -4217,8 +4259,17 @@ function updateVoiceUI() {
       volBtn.textContent = vol === 0 ? '🔇' : vol < 50 ? '🔉' : '🔊';
       volBtn.title = 'Volume: ' + vol + '%';
     }
+    updateScreenShareUI();
   } else {
     controls.classList.add('hidden');
+  }
+}
+
+function toggleScreenShare() {
+  if (voiceCall.screenSharing) {
+    stopScreenShare();
+  } else {
+    startScreenShare();
   }
 }
 
@@ -4333,6 +4384,169 @@ function handleVoiceICE(msg) {
   ).catch(err => console.error('Error adding ICE candidate:', err));
 }
 
+/* ========== SCREEN SHARING ========== */
+
+async function startScreenShare() {
+  if (!voiceCall.active) {
+    showToast('Tela', 'Entre em um canal de voz primeiro', '#fbbf24');
+    return;
+  }
+  if (voiceCall.screenSharing) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    showToast('Tela', 'Seu navegador não suporta compartilhamento de tela', '#ef4444');
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    voiceCall.screenStream = stream;
+    voiceCall.screenSharing = true;
+
+    // Notifica servidor
+    if (voiceCall.ws && voiceCall.ws.readyState === 1) {
+      voiceCall.ws.send(JSON.stringify({ type: 'screen_share_started' }));
+    }
+
+    // Adiciona track de vídeo às PCs existentes e renegocia
+    for (const [targetId, pc] of Object.entries(voiceCall.peerConnections)) {
+      stream.getTracks().forEach(track => {
+        pc.addTrack(track, stream);
+      });
+      // Renegocia
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if (voiceCall.ws && voiceCall.ws.readyState === 1) {
+        voiceCall.ws.send(JSON.stringify({
+          type: 'voice_offer',
+          target: targetId,
+          offer: pc.localDescription
+        }));
+      }
+    }
+
+    // Quando o usuário parar pelo navegador (botão nativo "Parar")
+    stream.getVideoTracks()[0].onended = () => {
+      stopScreenShare();
+    };
+
+    updateScreenShareUI();
+    showToast('Tela', 'Você começou a compartilhar a tela', '#4ade80');
+  } catch (err) {
+    console.error('Screen share error:', err);
+    showToast('Tela', 'Não foi possível compartilhar a tela', '#ef4444');
+  }
+}
+
+function stopScreenShareLocal() {
+  if (voiceCall.screenStream) {
+    voiceCall.screenStream.getTracks().forEach(t => t.stop());
+    voiceCall.screenStream = null;
+  }
+  // Remove tracks de vídeo das PCs
+  for (const pc of Object.values(voiceCall.peerConnections)) {
+    pc.getSenders().forEach(sender => {
+      if (sender.track && sender.track.kind === 'video') {
+        pc.removeTrack(sender);
+      }
+    });
+  }
+  voiceCall.screenSharing = false;
+  voiceCall.screenSharer = null;
+  updateScreenShareUI();
+  removeScreenShareContainer();
+}
+
+async function stopScreenShare() {
+  if (!voiceCall.screenSharing) return;
+  stopScreenShareLocal();
+  if (voiceCall.ws && voiceCall.ws.readyState === 1) {
+    voiceCall.ws.send(JSON.stringify({ type: 'screen_share_stopped' }));
+  }
+  showToast('Tela', 'Compartilhamento de tela encerrado', '#a78bfa');
+}
+
+function handleScreenShareStarted(msg) {
+  voiceCall.screenSharer = msg.user_id;
+  updateScreenShareUI();
+  showToast('Tela', (msg.user?.name || 'Alguém') + ' está compartilhando a tela', '#4ade80');
+}
+
+function handleScreenShareStopped(msg) {
+  voiceCall.screenSharer = null;
+  updateScreenShareUI();
+  removeScreenShareContainer();
+  // Remove vídeos remotos
+  document.querySelectorAll('.screen-remote-video').forEach(el => el.remove());
+}
+
+function updateScreenShareUI() {
+  const btn = document.getElementById('btnScreenShare');
+  if (!btn) return;
+  if (voiceCall.screenSharing) {
+    btn.textContent = '🛑';
+    btn.title = 'Parar de compartilhar';
+    btn.classList.add('sharing');
+  } else if (voiceCall.screenSharer && voiceCall.screenSharer !== me.id) {
+    btn.textContent = '🖥️';
+    btn.title = 'Assistindo tela compartilhada';
+    btn.classList.remove('sharing');
+    btn.style.opacity = '0.6';
+  } else {
+    btn.textContent = '🖥️';
+    btn.title = 'Compartilhar tela';
+    btn.classList.remove('sharing');
+    btn.style.opacity = '1';
+  }
+}
+
+function updateScreenShareContainer() {
+  let container = document.getElementById('screenShareContainer');
+  if (!container) {
+    container = document.createElement('div');
+    container.id = 'screenShareContainer';
+    container.className = 'screen-share-container';
+    container.innerHTML = `
+      <div class="screen-share-header">
+        <span class="screen-share-label">🖥️ Tela compartilhada</span>
+        <button class="screen-share-close" onclick="toggleScreenShareContainer()" title="Minimizar/Restaurar">−</button>
+      </div>
+      <div class="screen-share-video-wrap" id="screenShareVideoWrap"></div>
+    `;
+    document.body.appendChild(container);
+  }
+  const wrap = document.getElementById('screenShareVideoWrap');
+  wrap.innerHTML = '';
+  // Move todos os vídeos remotos para cá
+  document.querySelectorAll('.screen-remote-video').forEach(el => {
+    el.style.display = 'block';
+    wrap.appendChild(el);
+  });
+  // Se eu estou compartilhando, mostra preview local
+  if (voiceCall.screenSharing && voiceCall.screenStream) {
+    let localPreview = document.getElementById('screen-local-preview');
+    if (!localPreview) {
+      localPreview = document.createElement('video');
+      localPreview.id = 'screen-local-preview';
+      localPreview.className = 'screen-local-video';
+      localPreview.autoplay = true;
+      localPreview.playsInline = true;
+      localPreview.muted = true;
+    }
+    localPreview.srcObject = voiceCall.screenStream;
+    wrap.appendChild(localPreview);
+  }
+}
+
+function removeScreenShareContainer() {
+  const container = document.getElementById('screenShareContainer');
+  if (container) container.remove();
+}
+
+function toggleScreenShareContainer() {
+  const container = document.getElementById('screenShareContainer');
+  if (!container) return;
+  container.classList.toggle('minimized');
+}
+
 function renderVoiceUsers(list) {
   if (!Array.isArray(list)) list = [];
   document.querySelectorAll('.voice-channel').forEach(el => {
@@ -4358,6 +4572,7 @@ function renderVoiceUsers(list) {
           <img src="${u.avatar_image || '/static/cosmic_aero/alpacas/alpaca_gray.png'}" alt="">
           <span>${escapeHtml(u.name || u.display_name || u.username || '?')}</span>
           ${u.id === me.id ? '<span style="margin-left:auto;font-size:10px;color:#4ade80;">você</span>' : ''}
+          ${voiceCall.screenSharer === u.id ? '<span style="margin-left:4px;font-size:12px;">🖥️</span>' : ''}
         </div>
       `).join('');
       el.classList.add('active');
@@ -5606,6 +5821,7 @@ async function submitReport() {
 </script>
 <div class="voice-controls hidden" id="voiceControls">
   <button id="btnVoiceMute" onclick="toggleVoiceMute()" title="Mutar">🎤</button>
+  <button id="btnScreenShare" onclick="toggleScreenShare()" title="Compartilhar tela">🖥️</button>
   <button id="btnVoiceVolume" onclick="showVoiceVolumeMenu(event)" oncontextmenu="showVoiceVolumeMenu(event); return false;" title="Volume">🔊</button>
   <button id="btnVoiceHangup" class="hangup" onclick="leaveVoiceChannel()" title="Desligar">📞</button>
 </div>
@@ -6391,5 +6607,97 @@ document.addEventListener('contextmenu', function(e) {
   }
 }, true);
 </script>
+
+/* ===== SCREEN SHARE ===== */
+.screen-share-container {
+  position: fixed;
+  top: 80px;
+  right: 20px;
+  width: 420px;
+  max-width: 45vw;
+  background: rgba(10, 8, 30, 0.92);
+  backdrop-filter: blur(24px) saturate(150%);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 16px;
+  z-index: 60;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.6), 0 0 40px rgba(139, 92, 246, 0.15);
+  overflow: hidden;
+  animation: fadeInScale 0.3s ease;
+  transition: all 0.3s ease;
+}
+.screen-share-container.minimized {
+  width: 200px;
+  height: 40px;
+  overflow: hidden;
+}
+.screen-share-container.minimized .screen-share-video-wrap {
+  display: none;
+}
+.screen-share-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: rgba(139, 92, 246, 0.1);
+  border-bottom: 1px solid rgba(139, 92, 246, 0.15);
+}
+.screen-share-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #a5b4fc;
+}
+.screen-share-close {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(255,255,255,0.05);
+  color: #a5b4fc;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+.screen-share-close:hover {
+  background: rgba(139, 92, 246, 0.2);
+  color: #fff;
+}
+.screen-share-video-wrap {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.screen-share-video-wrap video {
+  width: 100%;
+  border-radius: 10px;
+  background: #000;
+  border: 1px solid rgba(139, 92, 246, 0.15);
+}
+.screen-local-video {
+  border: 2px solid rgba(74, 222, 128, 0.4) !important;
+}
+
+/* Botão de screen share nos controles */
+#btnScreenShare {
+  font-size: 18px;
+}
+#btnScreenShare.sharing {
+  background: rgba(74, 222, 128, 0.2) !important;
+  color: #4ade80 !important;
+  animation: pulse 2s ease-in-out infinite;
+}
+
+/* Indicador de screen share na lista de participantes */
+.voice-user-row .screen-icon {
+  margin-left: auto;
+  font-size: 12px;
+}
+
 </body>
 </html>

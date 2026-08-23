@@ -317,6 +317,7 @@ class RoomManager:
         self.user_info = {}
         self.ws_by_user = {}
         self.voice_users = {}
+        self.screen_sharers = {}
 
     def connect(self, room_id, ws, user):
         self.rooms.setdefault(room_id, []).append(ws)
@@ -1208,7 +1209,10 @@ async def ws_endpoint(room_id: str, ws: WebSocket):
 
             if mtype == "voice_join":
                 manager.voice_users.setdefault(room_id, {})[user["id"]] = user
-                await manager.broadcast(room_id, {"type": "voice_user_joined", "user": user, "voice_users": manager.get_voice_users(room_id)})
+                payload = {"type": "voice_user_joined", "user": user, "voice_users": manager.get_voice_users(room_id)}
+                if room_id in manager.screen_sharers:
+                    payload["screen_sharer"] = manager.screen_sharers[room_id]
+                await manager.broadcast(room_id, payload)
                 continue
 
             if mtype == "voice_leave":
@@ -1239,6 +1243,22 @@ async def ws_endpoint(room_id: str, ws: WebSocket):
                 room_users_ids = {u["id"] for u in manager.get_users(room_id)}
                 if target and target in room_users_ids and target != user["id"]:
                     await manager.send_to_user(target, {"type": "voice_ice", "from": user["id"], "candidate": data["candidate"]})
+                continue
+
+            if mtype == "screen_share_started":
+                # Apenas um screen share por room
+                existing = manager.screen_sharers.get(room_id)
+                if existing and existing != user["id"]:
+                    await ws.send_text(json.dumps({"type": "screen_share_rejected", "reason": "another_user_sharing"}))
+                else:
+                    manager.screen_sharers[room_id] = user["id"]
+                    await manager.broadcast(room_id, {"type": "screen_share_started", "user_id": user["id"], "user": user})
+                continue
+
+            if mtype == "screen_share_stopped":
+                if room_id in manager.screen_sharers and manager.screen_sharers[room_id] == user["id"]:
+                    del manager.screen_sharers[room_id]
+                await manager.broadcast(room_id, {"type": "screen_share_stopped", "user_id": user["id"]})
                 continue
 
             if mtype == "ping":
@@ -1378,3 +1398,7 @@ async def ws_endpoint(room_id: str, ws: WebSocket):
             if not manager.voice_users[room_id]:
                 del manager.voice_users[room_id]
             await manager.broadcast(room_id, {"type": "voice_user_left", "user": user_left, "voice_users": manager.get_voice_users(room_id)})
+        # Se o usuário que saiu estava compartilhando tela, limpa
+        if room_id in manager.screen_sharers and manager.screen_sharers.get(room_id) == user_left.get("id"):
+            del manager.screen_sharers[room_id]
+            await manager.broadcast(room_id, {"type": "screen_share_stopped", "user_id": user_left.get("id")})
