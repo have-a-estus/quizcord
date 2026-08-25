@@ -4467,9 +4467,12 @@ async function stopScreenShare() {
 }
 
 function handleScreenShareStarted(msg) {
+  // Guarda contra toast duplicado (dois WS abertos pro mesmo room)
+  if (voiceCall.screenSharer === msg.user_id) return;
   voiceCall.screenSharer = msg.user_id;
   updateScreenShareUI();
   updateScreenShareContainer();
+  renderVoiceUsers(voiceCall.lastVoiceUsers || []);
   showToast('Tela', (msg.user?.name || 'Alguém') + ' está compartilhando a tela', '#4ade80');
 }
 
@@ -4477,6 +4480,7 @@ function handleScreenShareStopped(msg) {
   voiceCall.screenSharer = null;
   updateScreenShareUI();
   removeScreenShareContainer();
+  renderVoiceUsers(voiceCall.lastVoiceUsers || []);
   // Remove vídeos remotos
   document.querySelectorAll('.screen-remote-video').forEach(el => el.remove());
 }
@@ -4552,6 +4556,7 @@ function toggleScreenShareContainer() {
 
 function renderVoiceUsers(list) {
   if (!Array.isArray(list)) list = [];
+  voiceCall.lastVoiceUsers = list;
   document.querySelectorAll('.voice-channel').forEach(el => {
     const tid = el.dataset.tid;
     const count = list.length;
