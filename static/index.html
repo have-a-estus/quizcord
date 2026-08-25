@@ -2585,6 +2585,7 @@ body {
 <base target="_blank">
 <base target="_blank">
 <base target="_blank">
+<base target="_blank">
 </head>
 <body>
 <div class="nebula-blur"></div>
@@ -4429,6 +4430,7 @@ async function startScreenShare() {
     };
 
     updateScreenShareUI();
+    updateScreenShareContainer();
     showToast('Tela', 'Você começou a compartilhar a tela', '#4ade80');
   } catch (err) {
     console.error('Screen share error:', err);
@@ -4467,6 +4469,7 @@ async function stopScreenShare() {
 function handleScreenShareStarted(msg) {
   voiceCall.screenSharer = msg.user_id;
   updateScreenShareUI();
+  updateScreenShareContainer();
   showToast('Tela', (msg.user?.name || 'Alguém') + ' está compartilhando a tela', '#4ade80');
 }
 
@@ -4572,7 +4575,7 @@ function renderVoiceUsers(list) {
           <img src="${u.avatar_image || '/static/cosmic_aero/alpacas/alpaca_gray.png'}" alt="">
           <span>${escapeHtml(u.name || u.display_name || u.username || '?')}</span>
           ${u.id === me.id ? '<span style="margin-left:auto;font-size:10px;color:#4ade80;">você</span>' : ''}
-          ${voiceCall.screenSharer === u.id ? '<span style="margin-left:4px;font-size:12px;">🖥️</span>' : ''}
+          ${voiceCall.screenSharer === u.id ? '<span class="voice-user-live" title="Compartilhando tela">🔴 LIVE</span>' : ''}
         </div>
       `).join('');
       el.classList.add('active');
@@ -6699,6 +6702,27 @@ document.addEventListener('contextmenu', function(e) {
   margin-left: auto;
   font-size: 12px;
 }
+
+/* ===== INDICADOR LIVE ===== */
+.voice-user-live {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: 6px;
+  padding: 2px 6px;
+  animation: livePulse 1.5s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes livePulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 4px rgba(239, 68, 68, 0.3); }
+  50% { opacity: 0.7; box-shadow: 0 0 8px rgba(239, 68, 68, 0.5); }
+}
+
 </style>
 </body>
 </html>
