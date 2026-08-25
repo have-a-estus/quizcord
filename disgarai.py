@@ -333,10 +333,13 @@ class RoomManager:
             self.ws_by_user[uid] = [w for w in self.ws_by_user[uid] if w != ws]
             if not self.ws_by_user[uid]:
                 del self.ws_by_user[uid]
-        if room_id in self.voice_users and uid in self.voice_users.get(room_id, {}):
-            del self.voice_users[room_id][uid]
-            if not self.voice_users[room_id]:
-                del self.voice_users[room_id]
+        # Só remove de voice_users se o usuário não tem mais nenhum WS neste room
+        if uid and room_id in self.voice_users and uid in self.voice_users.get(room_id, {}):
+            still_connected = any(self.user_info.get(w, {}).get("id") == uid for w in self.rooms.get(room_id, []))
+            if not still_connected:
+                del self.voice_users[room_id][uid]
+                if not self.voice_users[room_id]:
+                    del self.voice_users[room_id]
         if room_id in self.rooms and not self.rooms[room_id]:
             del self.rooms[room_id]
         return user
