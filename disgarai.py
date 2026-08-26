@@ -1199,6 +1199,13 @@ async def ws_endpoint(room_id: str, ws: WebSocket):
     await manager.broadcast(room_id, {"type": "user_joined", "user": user, "users": manager.get_users(room_id)}, exclude=ws)
     await ws.send_text(json.dumps({"type": "history", "messages": _get_history(room_id, 50)}))
     await ws.send_text(json.dumps({"type": "users", "users": manager.get_users(room_id)}))
+    # Sync: envia estado atual da call de voz para quem acabou de conectar
+    voice_users_list = manager.get_voice_users(room_id)
+    if voice_users_list:
+        payload = {"type": "voice_users", "voice_users": voice_users_list}
+        if room_id in manager.screen_sharers:
+            payload["screen_sharer"] = manager.screen_sharers[room_id]
+        await ws.send_text(json.dumps(payload))
 
     try:
         while True:
@@ -1300,6 +1307,13 @@ async def ws_endpoint(room_id: str, ws: WebSocket):
                     await ws.send_text(json.dumps({"type": "history", "messages": _get_history(room_id, 50)}))
                     await ws.send_text(json.dumps({"type": "users", "users": manager.get_users(room_id)}))
                     await manager.broadcast(room_id, {"type": "user_joined", "user": user, "users": manager.get_users(room_id)}, exclude=ws)
+                    # Sync: envia estado atual da call de voz no novo room
+                    voice_users_list = manager.get_voice_users(room_id)
+                    if voice_users_list:
+                        payload = {"type": "voice_users", "voice_users": voice_users_list}
+                        if room_id in manager.screen_sharers:
+                            payload["screen_sharer"] = manager.screen_sharers[room_id]
+                        await ws.send_text(json.dumps(payload))
                 continue
 
             if mtype == "edit_message":

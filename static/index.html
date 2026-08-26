@@ -2587,6 +2587,7 @@ body {
 <base target="_blank">
 <base target="_blank">
 <base target="_blank">
+<base target="_blank">
 </head>
 <body>
 <div class="nebula-blur"></div>
@@ -4796,6 +4797,13 @@ function connectWS(roomId) {
     else if (msg.type === 'voice_user_left') renderVoiceUsers(msg.voice_users);
     else if (msg.type === 'voice_user_joined') renderVoiceUsers(msg.voice_users);
     else if (msg.type === 'voice_user_left') renderVoiceUsers(msg.voice_users);
+    else if (msg.type === 'voice_users') {
+      renderVoiceUsers(msg.voice_users);
+      if (msg.screen_sharer) {
+        voiceCall.screenSharer = msg.screen_sharer;
+        updateScreenShareUI();
+      }
+    }
     else if (msg.type === 'voice_offer') handleVoiceOffer(msg);
     else if (msg.type === 'voice_answer') handleVoiceAnswer(msg);
     else if (msg.type === 'voice_ice') handleVoiceICE(msg);
