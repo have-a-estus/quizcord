@@ -2749,6 +2749,36 @@ body {
   <div class="members-panel hidden" id="membersPanel"></div>
 
 <!-- ===== SETTINGS SCREEN ===== -->
+
+<!-- ===== VOICE PANEL (Expanded Call View) ===== -->
+<div class="voice-panel" id="voicePanel">
+  <div class="voice-panel-bg" onclick="closeVoicePanel()"></div>
+  <div class="voice-panel-content">
+    <div class="voice-panel-header">
+      <div class="voice-panel-title">
+        <span class="voice-panel-channel-icon">🔊</span>
+        <span id="voicePanelChannelName">Canal de Voz</span>
+      </div>
+      <button class="voice-panel-close" onclick="closeVoicePanel()" title="Fechar">✕</button>
+    </div>
+    <div class="voice-panel-grid" id="voicePanelGrid"></div>
+    <div class="voice-panel-controls">
+      <button class="voice-panel-ctrl" id="vpBtnMute" onclick="toggleVoiceMute()" title="Mutar">
+        <span id="vpIconMute">🎤</span>
+      </button>
+      <button class="voice-panel-ctrl" id="vpBtnDeafen" onclick="toggleVoiceDeafen()" title="Surdo">
+        <span id="vpIconDeafen">🎧</span>
+      </button>
+      <button class="voice-panel-ctrl" id="vpBtnScreen" onclick="toggleScreenShare()" title="Compartilhar tela">
+        <span id="vpIconScreen">🖥️</span>
+      </button>
+      <div style="flex:1"></div>
+      <button class="voice-panel-ctrl hangup" onclick="leaveVoiceChannel()" title="Desligar">
+        <span>📞</span>
+      </button>
+    </div>
+  </div>
+</div>
 <div class="settings-screen" id="settingsScreen">
   <div class="settings-sidebar">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;padding:0 4px;">
@@ -3898,7 +3928,7 @@ async function selectCircle(id, forceReload = false) {
     </div>`;
     html_panel += `<div class="panel-category-content">`;
     voiceTopics.forEach(t => {
-      html_panel += `<div class="voice-channel" data-tid="${t.id}" onclick="joinVoiceChannel('${t.id}')">
+      html_panel += `<div class="voice-channel" data-tid="${t.id}" onclick="handleVoiceChannelClick('${t.id}')">
         <span class="voice-channel-icon">&#127908;</span> ${t.name}
       </div>`;
     });
@@ -4099,6 +4129,7 @@ function joinVoiceChannel(tid) {
       };
 
       updateVoiceUI();
+      openVoicePanel();
       showToast('Canal de voz', 'Você entrou na chamada', '#4ade80');
     })
     .catch(err => {
@@ -4229,7 +4260,9 @@ function leaveVoiceChannel() {
   voiceCall.active = false;
   voiceCall.topicId = null;
   voiceCall.muted = false;
+  voiceCall.deafened = false;
 
+  closeVoicePanel();
   closeVoiceVolumeMenu();
   updateVoiceUI();
   renderVoiceUsers([]);
@@ -4263,6 +4296,7 @@ function updateVoiceUI() {
       volBtn.title = 'Volume: ' + vol + '%';
     }
     updateScreenShareUI();
+    updateVoicePanelControls();
   } else {
     controls.classList.add('hidden');
   }
@@ -4559,6 +4593,7 @@ function toggleScreenShareContainer() {
 function renderVoiceUsers(list) {
   if (!Array.isArray(list)) list = [];
   voiceCall.lastVoiceUsers = list;
+  renderVoicePanelGrid(list);
   document.querySelectorAll('.voice-channel').forEach(el => {
     const tid = el.dataset.tid;
     const count = list.length;
@@ -4797,13 +4832,6 @@ function connectWS(roomId) {
     else if (msg.type === 'voice_user_left') renderVoiceUsers(msg.voice_users);
     else if (msg.type === 'voice_user_joined') renderVoiceUsers(msg.voice_users);
     else if (msg.type === 'voice_user_left') renderVoiceUsers(msg.voice_users);
-    else if (msg.type === 'voice_users') {
-      renderVoiceUsers(msg.voice_users);
-      if (msg.screen_sharer) {
-        voiceCall.screenSharer = msg.screen_sharer;
-        updateScreenShareUI();
-      }
-    }
     else if (msg.type === 'voice_offer') handleVoiceOffer(msg);
     else if (msg.type === 'voice_answer') handleVoiceAnswer(msg);
     else if (msg.type === 'voice_ice') handleVoiceICE(msg);
@@ -5773,6 +5801,107 @@ document.addEventListener('keydown', (e) => {
 });
 
 
+
+
+/* ===== VOICE PANEL FUNCTIONS ===== */
+function handleVoiceChannelClick(tid) {
+  if (voiceCall.active && voiceCall.topicId === tid) {
+    openVoicePanel();
+  } else {
+    joinVoiceChannel(tid);
+  }
+}
+
+function openVoicePanel() {
+  const panel = document.getElementById('voicePanel');
+  const channel = currentCircle?.topics?.find(t => t.id === voiceCall.topicId);
+  const nameEl = document.getElementById('voicePanelChannelName');
+  if (nameEl && channel) nameEl.textContent = channel.name;
+  if (panel) {
+    panel.classList.add('show');
+    renderVoicePanelGrid(voiceCall.lastVoiceUsers || []);
+    updateVoicePanelControls();
+  }
+}
+
+function closeVoicePanel() {
+  const panel = document.getElementById('voicePanel');
+  if (panel) panel.classList.remove('show');
+}
+
+function toggleVoiceDeafen() {
+  if (!voiceCall.localStream) return;
+  voiceCall.deafened = !voiceCall.deafened;
+  voiceCall.localStream.getAudioTracks().forEach(t => {
+    t.enabled = !voiceCall.muted && !voiceCall.deafened;
+  });
+  // Também mutea o áudio de saída
+  document.querySelectorAll('.voice-remote-audio').forEach(el => {
+    el.muted = voiceCall.deafened;
+  });
+  updateVoiceUI();
+}
+
+function updateVoicePanelControls() {
+  const btnMute = document.getElementById('vpBtnMute');
+  const iconMute = document.getElementById('vpIconMute');
+  if (btnMute && iconMute) {
+    btnMute.classList.toggle('muted', voiceCall.muted);
+    iconMute.textContent = voiceCall.muted ? '🔇' : '🎤';
+    btnMute.title = voiceCall.muted ? 'Desmutar' : 'Mutar';
+  }
+  const btnDeafen = document.getElementById('vpBtnDeafen');
+  const iconDeafen = document.getElementById('vpIconDeafen');
+  if (btnDeafen && iconDeafen) {
+    btnDeafen.classList.toggle('deafened', voiceCall.deafened);
+    iconDeafen.textContent = voiceCall.deafened ? '🔇' : '🎧';
+    btnDeafen.title = voiceCall.deafened ? 'Ouvir' : 'Surdo';
+  }
+  const btnScreen = document.getElementById('vpBtnScreen');
+  const iconScreen = document.getElementById('vpIconScreen');
+  if (btnScreen && iconScreen) {
+    btnScreen.classList.toggle('sharing', voiceCall.screenSharing);
+    if (voiceCall.screenSharing) {
+      iconScreen.textContent = '🛑';
+      btnScreen.title = 'Parar de compartilhar';
+    } else if (voiceCall.screenSharer && voiceCall.screenSharer !== me.id) {
+      iconScreen.textContent = '🖥️';
+      btnScreen.title = 'Assistindo tela';
+      btnScreen.style.opacity = '0.6';
+    } else {
+      iconScreen.textContent = '🖥️';
+      btnScreen.title = 'Compartilhar tela';
+      btnScreen.style.opacity = '1';
+    }
+  }
+}
+
+function renderVoicePanelGrid(list) {
+  const grid = document.getElementById('voicePanelGrid');
+  if (!grid) return;
+  if (!list.length) {
+    grid.innerHTML = `<div style="color:#6366f1;font-size:14px;text-align:center;padding-top:60px;">Nenhum participante na call</div>`;
+    return;
+  }
+  grid.innerHTML = list.map(u => {
+    const isMe = u.id === me.id;
+    const isScreenSharer = voiceCall.screenSharer === u.id;
+    const avatar = u.avatar_image || '/static/cosmic_aero/alpacas/alpaca_gray.png';
+    const name = escapeHtml(u.name || u.display_name || u.username || '?');
+    return `
+      <div class="voice-panel-participant ${isMe ? 'me' : ''}" data-uid="${u.id}">
+        <div class="voice-panel-avatar-wrap">
+          <img src="${avatar}" class="voice-panel-avatar" alt="">
+          <div class="voice-panel-status-ring"></div>
+        </div>
+        <div class="voice-panel-name">${name}</div>
+        ${isMe ? '<div class="voice-panel-tag">você</div>' : ''}
+        ${isScreenSharer ? '<div class="voice-panel-live">🔴 LIVE</div>' : ''}
+      </div>
+    `;
+  }).join('');
+}
+
 /* ===== SISTEMA DE DENÚNCIAS ===== */
 let reportingMessageId = null;
 let reportingRoomId = null;
@@ -5852,6 +5981,231 @@ async function submitReport() {
 
 
 
+
+
+
+/* ===== VOICE PANEL (Expanded Call View) ===== */
+.voice-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+.voice-panel.show {
+  display: flex;
+  animation: fadeIn 0.2s ease;
+}
+.voice-panel-bg {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 3, 16, 0.88);
+  backdrop-filter: blur(20px) saturate(140%);
+  cursor: pointer;
+}
+.voice-panel-content {
+  position: relative;
+  z-index: 2;
+  width: 720px;
+  max-width: 92vw;
+  height: 520px;
+  max-height: 85vh;
+  background: rgba(10, 8, 30, 0.85);
+  backdrop-filter: blur(32px) saturate(160%);
+  border: 1px solid rgba(139, 92, 246, 0.25);
+  border-radius: 24px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow:
+    0 25px 80px rgba(0,0,0,0.6),
+    0 0 60px rgba(139, 92, 246, 0.15),
+    inset 0 1px 0 rgba(255,255,255,0.05);
+}
+.voice-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 24px;
+  border-bottom: 1px solid rgba(139, 92, 246, 0.15);
+  flex-shrink: 0;
+}
+.voice-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 700;
+  color: #e0e7ff;
+}
+.voice-panel-channel-icon {
+  font-size: 18px;
+}
+.voice-panel-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255,255,255,0.05);
+  color: #a5b4fc;
+  font-size: 16px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+}
+.voice-panel-close:hover {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  transform: scale(1.1);
+}
+.voice-panel-grid {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  justify-content: center;
+  gap: 20px;
+  padding: 24px;
+  overflow-y: auto;
+}
+.voice-panel-participant {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 140px;
+  padding: 16px 12px;
+  border-radius: 16px;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid rgba(139, 92, 246, 0.1);
+  transition: all 0.2s ease;
+  position: relative;
+}
+.voice-panel-participant:hover {
+  background: rgba(139, 92, 246, 0.08);
+  border-color: rgba(139, 92, 246, 0.25);
+  transform: translateY(-2px);
+}
+.voice-panel-participant.speaking {
+  border-color: rgba(74, 222, 128, 0.4);
+  box-shadow: 0 0 20px rgba(74, 222, 128, 0.15), inset 0 0 20px rgba(74, 222, 128, 0.05);
+}
+.voice-panel-participant.me {
+  background: rgba(139, 92, 246, 0.1);
+  border-color: rgba(139, 92, 246, 0.3);
+}
+.voice-panel-avatar-wrap {
+  position: relative;
+  width: 80px;
+  height: 80px;
+}
+.voice-panel-avatar {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid rgba(139, 92, 246, 0.3);
+  box-shadow: 0 0 20px rgba(139, 92, 246, 0.2);
+}
+.voice-panel-participant.speaking .voice-panel-avatar {
+  border-color: rgba(74, 222, 128, 0.6);
+  box-shadow: 0 0 24px rgba(74, 222, 128, 0.3);
+}
+.voice-panel-status-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  pointer-events: none;
+}
+.voice-panel-participant.speaking .voice-panel-status-ring {
+  border-color: rgba(74, 222, 128, 0.5);
+  animation: speakPulse 1.5s ease-in-out infinite;
+}
+@keyframes speakPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.05); opacity: 0.7; }
+}
+.voice-panel-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e0e7ff;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.voice-panel-tag {
+  font-size: 11px;
+  color: #6366f1;
+  text-align: center;
+}
+.voice-panel-live {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: 6px;
+  padding: 2px 6px;
+  animation: livePulse 1.5s ease-in-out infinite;
+}
+.voice-panel-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 24px;
+  border-top: 1px solid rgba(139, 92, 246, 0.15);
+  background: rgba(10, 8, 30, 0.6);
+  flex-shrink: 0;
+}
+.voice-panel-ctrl {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255,255,255,0.06);
+  color: #e0e7ff;
+  font-size: 20px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+  position: relative;
+}
+.voice-panel-ctrl:hover {
+  background: rgba(139, 92, 246, 0.2);
+  transform: scale(1.08);
+}
+.voice-panel-ctrl.muted {
+  background: rgba(239, 68, 68, 0.2) !important;
+  color: #f87171 !important;
+}
+.voice-panel-ctrl.deafened {
+  background: rgba(239, 68, 68, 0.2) !important;
+  color: #f87171 !important;
+}
+.voice-panel-ctrl.sharing {
+  background: rgba(74, 222, 128, 0.2) !important;
+  color: #4ade80 !important;
+}
+.voice-panel-ctrl.hangup {
+  background: rgba(239, 68, 68, 0.3) !important;
+  color: #fca5a5 !important;
+}
+.voice-panel-ctrl.hangup:hover {
+  background: rgba(239, 68, 68, 0.5) !important;
+  transform: scale(1.08);
+}
 
 <!-- ===== SCROLLBAR AERO COSMIC ===== -->
 <style>
