@@ -2588,6 +2588,7 @@ body {
 <base target="_blank">
 <base target="_blank">
 <base target="_blank">
+<base target="_blank">
 </head>
 <body>
 <div class="nebula-blur"></div>
@@ -4129,7 +4130,6 @@ function joinVoiceChannel(tid) {
       };
 
       updateVoiceUI();
-      openVoicePanel();
       showToast('Canal de voz', 'Você entrou na chamada', '#4ade80');
     })
     .catch(err => {
@@ -5984,6 +5984,7 @@ async function submitReport() {
 
 
 
+<style>
 /* ===== VOICE PANEL (Expanded Call View) ===== */
 .voice-panel {
   position: fixed;
