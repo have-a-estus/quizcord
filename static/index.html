@@ -2588,7 +2588,6 @@ body {
 <base target="_blank">
 <base target="_blank">
 <base target="_blank">
-<base target="_blank">
 </head>
 <body>
 <div class="nebula-blur"></div>
@@ -2711,23 +2710,7 @@ body {
       </div>
     </div>
 
-    
-  <!-- Voice Compact Bar -->
-  <div class="voice-compact-bar" id="voiceCompactBar">
-    <div class="voice-compact-info">
-      <span class="voice-compact-icon">🔊</span>
-      <span class="voice-compact-channel" id="voiceCompactChannel">Canal de Voz</span>
-      <span class="voice-compact-users" id="voiceCompactUsers">0 conectados</span>
-    </div>
-    <div class="voice-compact-actions">
-      <button class="voice-compact-btn" id="vcBtnMute" onclick="toggleVoiceMute()" title="Mutar">🎤</button>
-      <button class="voice-compact-btn" id="vcBtnDeafen" onclick="toggleVoiceDeafen()" title="Surdo">🎧</button>
-      <button class="voice-compact-btn" id="vcBtnScreen" onclick="toggleScreenShare()" title="Tela">🖥️</button>
-      <button class="voice-compact-btn expand" onclick="openVoicePanel()" title="Expandir">⛶</button>
-      <button class="voice-compact-btn hangup" onclick="leaveVoiceChannel()" title="Desligar">📞</button>
-    </div>
-  </div>
-  <div class="user-list hidden" id="userList"></div>
+    <div class="user-list hidden" id="userList"></div>
     <div class="typing-indicator hidden" id="typingIndicator"></div>
 
     <div class="chat-area" id="chatArea">
@@ -4146,6 +4129,7 @@ function joinVoiceChannel(tid) {
       };
 
       updateVoiceUI();
+      openVoicePanel();
       showToast('Canal de voz', 'Você entrou na chamada', '#4ade80');
     })
     .catch(err => {
@@ -4278,10 +4262,7 @@ function leaveVoiceChannel() {
   voiceCall.muted = false;
   voiceCall.deafened = false;
 
-  const panel = document.getElementById('voicePanel');
-  const compact = document.getElementById('voiceCompactBar');
-  if (panel) panel.classList.remove('show');
-  if (compact) compact.classList.remove('show');
+  closeVoicePanel();
   closeVoiceVolumeMenu();
   updateVoiceUI();
   renderVoiceUsers([]);
@@ -4300,49 +4281,8 @@ function toggleVoiceMute() {
 function updateVoiceUI() {
   const controls = document.getElementById('voiceControls');
   if (!controls) return;
-  const compact = document.getElementById('voiceCompactBar');
-  const channelName = document.getElementById('voiceCompactChannel');
-  const usersCount = document.getElementById('voiceCompactUsers');
-  const panel = document.getElementById('voicePanel');
-  const channel = currentCircle?.topics?.find(t => t.id === voiceCall.topicId);
-
   if (voiceCall.active) {
     controls.classList.remove('hidden');
-    if (compact && !(panel && panel.classList.contains('show'))) {
-      compact.classList.add('show');
-    }
-    if (channelName && channel) channelName.textContent = channel.name;
-    const count = (voiceCall.lastVoiceUsers || []).length;
-    if (usersCount) usersCount.textContent = count + ' conectado' + (count !== 1 ? 's' : '');
-
-    // Compact buttons
-    const vcMute = document.getElementById('vcBtnMute');
-    const vcDeafen = document.getElementById('vcBtnDeafen');
-    const vcScreen = document.getElementById('vcBtnScreen');
-    if (vcMute) {
-      vcMute.textContent = voiceCall.muted ? '🔇' : '🎤';
-      vcMute.classList.toggle('muted', voiceCall.muted);
-      vcMute.title = voiceCall.muted ? 'Desmutar' : 'Mutar';
-    }
-    if (vcDeafen) {
-      vcDeafen.textContent = voiceCall.deafened ? '🔇' : '🎧';
-      vcDeafen.classList.toggle('deafened', voiceCall.deafened);
-      vcDeafen.title = voiceCall.deafened ? 'Ouvir' : 'Surdo';
-    }
-    if (vcScreen) {
-      vcScreen.classList.toggle('sharing', voiceCall.screenSharing);
-      if (voiceCall.screenSharing) {
-        vcScreen.textContent = '🛑';
-        vcScreen.title = 'Parar de compartilhar';
-      } else if (voiceCall.screenSharer && voiceCall.screenSharer !== me?.id) {
-        vcScreen.textContent = '🖥️';
-        vcScreen.title = 'Assistindo tela';
-      } else {
-        vcScreen.textContent = '🖥️';
-        vcScreen.title = 'Compartilhar tela';
-      }
-    }
-
     const muteBtn = document.getElementById('btnVoiceMute');
     if (muteBtn) {
       muteBtn.textContent = voiceCall.muted ? '🔇' : '🎤';
@@ -4359,8 +4299,6 @@ function updateVoiceUI() {
     updateVoicePanelControls();
   } else {
     controls.classList.add('hidden');
-    if (compact) compact.classList.remove('show');
-    if (panel) panel.classList.remove('show');
   }
 }
 
@@ -5865,116 +5803,206 @@ document.addEventListener('keydown', (e) => {
 
 
 
-/* ===== VOICE PANEL (Discord-style overlay) ===== */
+/* ===== VOICE PANEL FUNCTIONS ===== */
+function handleVoiceChannelClick(tid) {
+  if (voiceCall.active && voiceCall.topicId === tid) {
+    openVoicePanel();
+  } else {
+    joinVoiceChannel(tid);
+  }
+}
+
+function openVoicePanel() {
+  const panel = document.getElementById('voicePanel');
+  const channel = currentCircle?.topics?.find(t => t.id === voiceCall.topicId);
+  const nameEl = document.getElementById('voicePanelChannelName');
+  if (nameEl && channel) nameEl.textContent = channel.name;
+  if (panel) {
+    panel.classList.add('show');
+    renderVoicePanelGrid(voiceCall.lastVoiceUsers || []);
+    updateVoicePanelControls();
+  }
+}
+
+function closeVoicePanel() {
+  const panel = document.getElementById('voicePanel');
+  if (panel) panel.classList.remove('show');
+}
+
+function toggleVoiceDeafen() {
+  if (!voiceCall.localStream) return;
+  voiceCall.deafened = !voiceCall.deafened;
+  voiceCall.localStream.getAudioTracks().forEach(t => {
+    t.enabled = !voiceCall.muted && !voiceCall.deafened;
+  });
+  // Também mutea o áudio de saída
+  document.querySelectorAll('.voice-remote-audio').forEach(el => {
+    el.muted = voiceCall.deafened;
+  });
+  updateVoiceUI();
+}
+
+function updateVoicePanelControls() {
+  const btnMute = document.getElementById('vpBtnMute');
+  const iconMute = document.getElementById('vpIconMute');
+  if (btnMute && iconMute) {
+    btnMute.classList.toggle('muted', voiceCall.muted);
+    iconMute.textContent = voiceCall.muted ? '🔇' : '🎤';
+    btnMute.title = voiceCall.muted ? 'Desmutar' : 'Mutar';
+  }
+  const btnDeafen = document.getElementById('vpBtnDeafen');
+  const iconDeafen = document.getElementById('vpIconDeafen');
+  if (btnDeafen && iconDeafen) {
+    btnDeafen.classList.toggle('deafened', voiceCall.deafened);
+    iconDeafen.textContent = voiceCall.deafened ? '🔇' : '🎧';
+    btnDeafen.title = voiceCall.deafened ? 'Ouvir' : 'Surdo';
+  }
+  const btnScreen = document.getElementById('vpBtnScreen');
+  const iconScreen = document.getElementById('vpIconScreen');
+  if (btnScreen && iconScreen) {
+    btnScreen.classList.toggle('sharing', voiceCall.screenSharing);
+    if (voiceCall.screenSharing) {
+      iconScreen.textContent = '🛑';
+      btnScreen.title = 'Parar de compartilhar';
+    } else if (voiceCall.screenSharer && voiceCall.screenSharer !== me.id) {
+      iconScreen.textContent = '🖥️';
+      btnScreen.title = 'Assistindo tela';
+      btnScreen.style.opacity = '0.6';
+    } else {
+      iconScreen.textContent = '🖥️';
+      btnScreen.title = 'Compartilhar tela';
+      btnScreen.style.opacity = '1';
+    }
+  }
+}
+
+function renderVoicePanelGrid(list) {
+  const grid = document.getElementById('voicePanelGrid');
+  if (!grid) return;
+  if (!list.length) {
+    grid.innerHTML = `<div style="color:#6366f1;font-size:14px;text-align:center;padding-top:60px;">Nenhum participante na call</div>`;
+    return;
+  }
+  grid.innerHTML = list.map(u => {
+    const isMe = u.id === me.id;
+    const isScreenSharer = voiceCall.screenSharer === u.id;
+    const avatar = u.avatar_image || '/static/cosmic_aero/alpacas/alpaca_gray.png';
+    const name = escapeHtml(u.name || u.display_name || u.username || '?');
+    return `
+      <div class="voice-panel-participant ${isMe ? 'me' : ''}" data-uid="${u.id}">
+        <div class="voice-panel-avatar-wrap">
+          <img src="${avatar}" class="voice-panel-avatar" alt="">
+          <div class="voice-panel-status-ring"></div>
+        </div>
+        <div class="voice-panel-name">${name}</div>
+        ${isMe ? '<div class="voice-panel-tag">você</div>' : ''}
+        ${isScreenSharer ? '<div class="voice-panel-live">🔴 LIVE</div>' : ''}
+      </div>
+    `;
+  }).join('');
+}
+
+/* ===== SISTEMA DE DENÚNCIAS ===== */
+let reportingMessageId = null;
+let reportingRoomId = null;
+let reportingTargetId = null;
+
+function openReportModal(msgId, roomId, targetId, targetName) {
+  closeAnyLumina();
+  reportingMessageId = msgId;
+  reportingRoomId = roomId;
+  reportingTargetId = targetId;
+  openModal('Denunciar mensagem', `
+    <p style="font-size:13px;color:#a5b4fc;margin-bottom:12px;">Denunciando mensagem de <strong>${escapeHtml(targetName)}</strong></p>
+    <select id="reportReason" class="modal-input" style="margin-bottom:12px;">
+      <option value="">Selecione o motivo...</option>
+      <option value="spam">Spam</option>
+      <option value="harassment">Assédio ou bullying</option>
+      <option value="nsfw">Conteúdo NSFW</option>
+      <option value="hate">Discurso de ódio</option>
+      <option value="doxxing">Doxxing / exposição de dados</option>
+      <option value="other">Outro</option>
+    </select>
+    <textarea id="reportDetails" class="modal-input" placeholder="Detalhes adicionais (opcional)" rows="3" style="resize:vertical;margin-bottom:0;"></textarea>
+  `, `
+    <button class="btn-sm btn-ghost" onclick="closeModal(); reportingMessageId=null;">Cancelar</button>
+    <button class="btn-sm btn-primary" onclick="submitReport()">Enviar denúncia</button>
+  `);
+}
+
+async function submitReport() {
+  const reason = document.getElementById('reportReason').value;
+  const details = document.getElementById('reportDetails').value.trim();
+  if (!reason) {
+    showToast('Erro', 'Selecione um motivo para a denúncia', '#ef4444');
+    return;
+  }
+  if (!reportingMessageId || !reportingRoomId) {
+    showToast('Erro', 'Dados da denúncia inválidos', '#ef4444');
+    return;
+  }
+  const fd = new FormData();
+  fd.append('target_id', reportingTargetId || '');
+  fd.append('target_type', 'message');
+  fd.append('room_id', reportingRoomId);
+  fd.append('message_id', reportingMessageId);
+  fd.append('reason', reason);
+  fd.append('details', details);
+
+  try {
+    const res = await fetch(API + '/api/reports', { method: 'POST', body: fd, headers: authHeader() });
+    if (res.ok) {
+      showToast('Denúncia enviada', 'Obrigado por ajudar a manter a comunidade segura.', '#4ade80');
+      closeModal();
+      reportingMessageId = null;
+      reportingRoomId = null;
+      reportingTargetId = null;
+    } else {
+      const d = await res.json();
+      showToast('Erro', d.detail || 'Não foi possível enviar a denúncia', '#ef4444');
+    }
+  } catch (e) {
+    showToast('Erro', 'Falha na conexão', '#ef4444');
+  }
+}
+
+</script>
+<div class="voice-controls hidden" id="voiceControls">
+  <button id="btnVoiceMute" onclick="toggleVoiceMute()" title="Mutar">🎤</button>
+  <button id="btnScreenShare" onclick="toggleScreenShare()" title="Compartilhar tela">🖥️</button>
+  <button id="btnVoiceVolume" onclick="showVoiceVolumeMenu(event)" oncontextmenu="showVoiceVolumeMenu(event); return false;" title="Volume">🔊</button>
+  <button id="btnVoiceHangup" class="hangup" onclick="leaveVoiceChannel()" title="Desligar">📞</button>
+</div>
+<div class="ws-status offline" id="wsStatus" style="display:none;">
+  <div class="ws-status-dot"></div><span id="wsStatusText">Desconectado</span>
+</div>
+
+
+
+
+
+
+
+
+/* ===== VOICE PANEL (Expanded Call View) ===== */
 .voice-panel {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 80;
   display: none;
   align-items: center;
   justify-content: center;
-  pointer-events: none;
 }
 .voice-panel.show {
   display: flex;
-  pointer-events: auto;
   animation: fadeIn 0.2s ease;
 }
 .voice-panel-bg {
   position: absolute;
   inset: 0;
-  background: rgba(5, 3, 16, 0.65);
-  backdrop-filter: blur(16px) saturate(120%);
+  background: rgba(5, 3, 16, 0.88);
+  backdrop-filter: blur(20px) saturate(140%);
   cursor: pointer;
-}
-
-/* ===== VOICE COMPACT BAR ===== */
-.voice-compact-bar {
-  display: none;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 20px;
-  height: 52px;
-  background: rgba(10, 8, 30, 0.85);
-  backdrop-filter: blur(24px) saturate(150%);
-  border-bottom: 1px solid rgba(139, 92, 246, 0.2);
-  flex-shrink: 0;
-  z-index: 70;
-  animation: slideDown 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-.voice-compact-bar.show {
-  display: flex;
-}
-@keyframes slideDown {
-  from { opacity: 0; transform: translateY(-12px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.voice-compact-info {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 14px;
-  color: #e0e7ff;
-}
-.voice-compact-icon { font-size: 16px; }
-.voice-compact-channel { font-weight: 600; }
-.voice-compact-users {
-  font-size: 12px;
-  color: #6366f1;
-  margin-left: 6px;
-}
-.voice-compact-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.voice-compact-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: none;
-  background: rgba(255,255,255,0.05);
-  color: #e0e7ff;
-  font-size: 16px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-  padding: 0;
-  flex-shrink: 0;
-}
-.voice-compact-btn:hover {
-  background: rgba(139, 92, 246, 0.2);
-  transform: scale(1.1);
-}
-.voice-compact-btn.muted {
-  background: rgba(239, 68, 68, 0.2) !important;
-  color: #f87171 !important;
-}
-.voice-compact-btn.deafened {
-  background: rgba(239, 68, 68, 0.2) !important;
-  color: #f87171 !important;
-}
-.voice-compact-btn.sharing {
-  background: rgba(74, 222, 128, 0.2) !important;
-  color: #4ade80 !important;
-}
-.voice-compact-btn.hangup {
-  background: rgba(239, 68, 68, 0.3) !important;
-  color: #fca5a5 !important;
-}
-.voice-compact-btn.hangup:hover {
-  background: rgba(239, 68, 68, 0.5) !important;
-}
-.voice-compact-btn.expand {
-  background: rgba(139, 92, 246, 0.15);
-  color: #a5b4fc;
-  font-size: 14px;
-}
-.voice-compact-btn.expand:hover {
-  background: rgba(139, 92, 246, 0.3);
-  color: #fff;
 }
 .voice-panel-content {
   position: relative;
