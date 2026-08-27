@@ -2589,6 +2589,7 @@ body {
 <base target="_blank">
 <base target="_blank">
 <base target="_blank">
+<base target="_blank">
 </head>
 <body>
 <div class="nebula-blur"></div>
@@ -5889,7 +5890,7 @@ function renderVoicePanelGrid(list) {
     const avatar = u.avatar_image || '/static/cosmic_aero/alpacas/alpaca_gray.png';
     const name = escapeHtml(u.name || u.display_name || u.username || '?');
     return `
-      <div class="voice-panel-participant ${isMe ? 'me' : ''}" data-uid="${u.id}">
+      <div class="voice-panel-participant ${isMe ? 'me' : ''}${isScreenSharer && !isMe ? ' has-screen' : ''}" data-uid="${u.id}"${isScreenSharer && !isMe ? ' onclick="openScreenShareViewer()" title="Clique para ampliar"' : ''}>
         <div class="voice-panel-avatar-wrap">
           <img src="${avatar}" class="voice-panel-avatar" alt="">
           <div class="voice-panel-status-ring"></div>
@@ -5902,6 +5903,34 @@ function renderVoicePanelGrid(list) {
   }).join('');
 }
 
+
+/* ===== SCREEN SHARE VIEWER ===== */
+function openScreenShareViewer() {
+  if (voiceCall.screenSharing) return;
+  const remoteVideo = document.querySelector('.screen-remote-video');
+  if (!remoteVideo || !remoteVideo.srcObject) return;
+  const viewer = document.getElementById('ssViewer');
+  const viewerVideo = document.getElementById('ssViewerVideo');
+  viewerVideo.srcObject = remoteVideo.srcObject;
+  viewer.classList.add('show');
+}
+function closeScreenShareViewer() {
+  const viewer = document.getElementById('ssViewer');
+  const viewerVideo = document.getElementById('ssViewerVideo');
+  viewer.classList.remove('show');
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+  viewerVideo.srcObject = null;
+}
+function toggleScreenShareFullscreen() {
+  const wrap = document.querySelector('.ss-viewer-video-wrap');
+  if (!document.fullscreenElement) {
+    wrap.requestFullscreen().catch(() => {});
+  } else {
+    document.exitFullscreen().catch(() => {});
+  }
+}
 /* ===== SISTEMA DE DENÚNCIAS ===== */
 let reportingMessageId = null;
 let reportingRoomId = null;
@@ -7094,6 +7123,112 @@ document.addEventListener('contextmenu', function(e) {
   50% { opacity: 0.7; box-shadow: 0 0 8px rgba(239, 68, 68, 0.5); }
 }
 
+
+/* ===== SCREEN SHARE VIEWER ===== */
+.ss-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+.ss-viewer.show {
+  display: flex;
+}
+.ss-viewer-bg {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 3, 16, 0.92);
+  backdrop-filter: blur(20px);
+  cursor: pointer;
+}
+.ss-viewer-content {
+  position: relative;
+  z-index: 2;
+  width: 90vw;
+  height: 85vh;
+  background: rgba(10, 8, 30, 0.9);
+  border: 1px solid rgba(139, 92, 246, 0.25);
+  border-radius: 20px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 25px 80px rgba(0,0,0,0.7), 0 0 60px rgba(139, 92, 246, 0.15);
+}
+.ss-viewer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px;
+  border-bottom: 1px solid rgba(139, 92, 246, 0.15);
+  flex-shrink: 0;
+}
+.ss-viewer-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #e0e7ff;
+}
+.ss-viewer-actions {
+  display: flex;
+  gap: 8px;
+}
+.ss-viewer-actions button {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: none;
+  background: rgba(255,255,255,0.06);
+  color: #a5b4fc;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+.ss-viewer-actions button:hover {
+  background: rgba(139, 92, 246, 0.2);
+  color: #fff;
+}
+.ss-viewer-video-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: #000;
+}
+.ss-viewer-video-wrap video {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 12px;
+  object-fit: contain;
+}
+.voice-panel-participant.has-screen {
+  cursor: pointer;
+  border-color: rgba(239, 68, 68, 0.3);
+}
+.voice-panel-participant.has-screen:hover {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
 </style>
+<div class="ss-viewer" id="ssViewer">
+  <div class="ss-viewer-bg" onclick="closeScreenShareViewer()"></div>
+  <div class="ss-viewer-content">
+    <div class="ss-viewer-header">
+      <span class="ss-viewer-title">🖥️ Tela Compartilhada</span>
+      <div class="ss-viewer-actions">
+        <button onclick="toggleScreenShareFullscreen()" title="Tela Cheia">⛶</button>
+        <button onclick="closeScreenShareViewer()" title="Fechar">✕</button>
+      </div>
+    </div>
+    <div class="ss-viewer-video-wrap">
+      <video id="ssViewerVideo" autoplay playsinline></video>
+    </div>
+  </div>
+</div>
 </body>
 </html>
