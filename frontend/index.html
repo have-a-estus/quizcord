@@ -2590,6 +2590,17 @@ body {
 <base target="_blank">
 <base target="_blank">
 <base target="_blank">
+<style>
+.persona-select{max-width:132px;min-width:92px;height:36px;padding:0 9px;border:1px solid rgba(167,139,250,.28);border-radius:10px;background:rgba(20,16,42,.72);color:var(--text-primary,#e9e5ff);font-size:12px;outline:none}
+.persona-manage-btn{height:36px;min-width:36px;border:1px solid rgba(167,139,250,.28);border-radius:10px;background:rgba(139,92,246,.12);color:var(--text-primary,#e9e5ff);cursor:pointer}
+.persona-manager-list{display:flex;flex-direction:column;gap:9px;max-height:300px;overflow:auto}
+.persona-manager-row{display:flex;align-items:center;gap:10px;padding:9px;border:1px solid rgba(167,139,250,.18);border-radius:12px}
+.persona-manager-row img{width:38px;height:38px;object-fit:cover;border-radius:50%}
+.persona-manager-info{flex:1;min-width:0}.persona-manager-info small{display:block;opacity:.65}
+.persona-manager-actions{display:flex;gap:5px}.persona-manager-actions button{padding:5px 8px}
+.persona-message-tag{margin-left:6px;padding:2px 6px;border-radius:6px;background:rgba(167,139,250,.14);color:#c4b5fd;font-size:10px;font-weight:600}
+@media(max-width:640px){.persona-select{max-width:94px;min-width:78px}.persona-manage-btn{min-width:32px}}
+</style>
 </head>
 <body>
 <div class="nebula-blur"></div>
@@ -2724,6 +2735,8 @@ body {
 
     <div class="input-area hidden" id="inputArea">
       <div class="input-bar" id="inputBar">
+        <select id="personaSelect" class="persona-select" title="Enviar como"><option value="">Eu</option></select>
+        <button type="button" class="persona-manage-btn" title="Gerenciar personagens" onclick="openPersonaManager()">🎭</button>
         <label class="input-attach" title="Enviar arquivo">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
           <input type="file" id="fileInput" style="display:none" accept="image/*">
@@ -2907,6 +2920,8 @@ body {
 const API = '';
 let token = localStorage.getItem('aurora_token');
 let me = null;
+let personas = [];
+let selectedPersonaId = localStorage.getItem('lumina_persona_id') || '';
 let circles = [];
 let friends = { friends: [], pending_sent: [], pending_received: [] };
 let dmChats = [];
@@ -3029,6 +3044,7 @@ function showAuth() {
 }
 
 function enterApp() {
+  loadPersonas();
   document.getElementById('authScreen').style.display = 'none';
   document.getElementById('app').classList.remove('hidden');
 
@@ -4984,7 +5000,8 @@ function appendMessage(m) {
   if (!currentCircle && !currentDM) return;
   const area = document.getElementById('chatArea');
   const isOwn = m.user?.id === me.id || m.user?.name === (me.name || me.display_name || me.username);
-  const userAvatar = m.user?.avatar_image || '/frontend/assets/alpacas/alpaca_gray.png';
+  const userAvatar = m.user?.avatar_image || me?.avatar_image || '/static/cosmic_aero/alpacas/alpaca_gray.png';
+  const personaTag = m.persona?.tag || m.user?.persona_tag || '';
 
   let timeStr = '';
   let msgTime = 0;
@@ -4995,9 +5012,10 @@ function appendMessage(m) {
   }
 
   const authorName = m.user?.name || '?';
-  const shouldGroup = _lastMsgAuthor === authorName && (msgTime - _lastMsgTime) < _GROUP_THRESHOLD_MS && msgTime > 0;
+  const authorKey = (m.user?.id || authorName) + ':' + (m.persona?.id || m.user?.persona_id || '');
+  const shouldGroup = _lastMsgAuthor === authorKey && (msgTime - _lastMsgTime) < _GROUP_THRESHOLD_MS && msgTime > 0;
 
-  _lastMsgAuthor = authorName;
+  _lastMsgAuthor = authorKey;
   _lastMsgTime = msgTime;
 
   const bubble = document.createElement('div');
@@ -5027,7 +5045,7 @@ function appendMessage(m) {
 
   if (shouldGroup) {
     bubble.innerHTML = `
-      <div class="msg-avatar" style="background:${userColor}"><img src="${userAvatar}" alt=""></div>
+      <div class="msg-avatar" style="background:${userColor}"><img src="${escapeHtml(userAvatar)}" alt=""></div>
       <div class="msg-body">
         ${replyHtml}
         <div class="msg-content">${contentHtml}</div>
@@ -5035,11 +5053,12 @@ function appendMessage(m) {
     `;
   } else {
     bubble.innerHTML = `
-      <div class="msg-avatar" style="background:${userColor}"><img src="${userAvatar}" alt=""></div>
+      <div class="msg-avatar" style="background:${userColor}"><img src="${escapeHtml(userAvatar)}" alt=""></div>
       <div class="msg-body">
         ${replyHtml}
         <div class="msg-header">
-          <span class="msg-author">${authorName}</span>
+          <span class="msg-author">${escapeHtml(authorName)}</span>
+          ${personaTag ? '<span class="persona-message-tag">@' + escapeHtml(personaTag) + '</span>' : ''}
           <span class="msg-time-inline">${timeStr}</span>
           ${editedHtml}
         </div>
@@ -5202,6 +5221,80 @@ function bindInputs() {
 let replyingTo = null;
 let editingMessageId = null;
 
+async function loadPersonas() {
+  const select = document.getElementById('personaSelect');
+  if (!select || !token) return;
+  try {
+    const res = await fetch(API + '/api/personas', { headers: authHeader() });
+    if (!res.ok) return;
+    personas = await res.json();
+    if (!personas.some(p => p.id === selectedPersonaId)) {
+      selectedPersonaId = '';
+      localStorage.removeItem('lumina_persona_id');
+    }
+    select.innerHTML = '<option value="">Eu</option>' + personas.map(p =>
+      '<option value="' + escapeHtml(p.id) + '">' + escapeHtml(p.name) + ' · @' + escapeHtml(p.tag) + '</option>'
+    ).join('');
+    select.value = selectedPersonaId;
+    select.onchange = () => {
+      selectedPersonaId = select.value;
+      if (selectedPersonaId) localStorage.setItem('lumina_persona_id', selectedPersonaId);
+      else localStorage.removeItem('lumina_persona_id');
+    };
+  } catch (e) { console.warn('[Personagens] Falha ao carregar:', e); }
+}
+
+function openPersonaManager() {
+  const rows = personas.map(p =>
+    '<div class="persona-manager-row"><img src="' + escapeHtml(p.avatar_image || me?.avatar_image || '') + '" alt="">' +
+    '<div class="persona-manager-info"><strong>' + escapeHtml(p.name) + '</strong><small>@' + escapeHtml(p.tag) + '</small></div>' +
+    '<div class="persona-manager-actions"><button class="btn-sm btn-ghost" onclick="openPersonaForm(\'' + p.id + '\')">Editar</button>' +
+    '<button class="btn-sm btn-ghost" onclick="deletePersona(\'' + p.id + '\')">Excluir</button></div></div>'
+  ).join('');
+  openModal('Meus personagens',
+    '<p style="opacity:.7;font-size:13px;margin-bottom:12px">Identidades alternativas com nome e avatar próprios. O histórico preserva a identidade usada em cada mensagem.</p>' +
+    '<div class="persona-manager-list">' + (rows || '<p style="opacity:.6">Você ainda não criou personagens.</p>') + '</div>',
+    '<button class="btn-sm btn-ghost" onclick="closeModal()">Fechar</button>' +
+    '<button class="btn-sm btn-primary" onclick="openPersonaForm()">+ Criar personagem</button>');
+}
+
+function openPersonaForm(personaId) {
+  const p = personas.find(item => item.id === personaId) || {};
+  openModal(personaId ? 'Editar personagem' : 'Novo personagem',
+    '<label>Nome</label><input id="personaNameInput" class="modal-input" maxlength="40" value="' + escapeHtml(p.name || '') + '" placeholder="Nome do personagem">' +
+    '<label>Tag única</label><input id="personaTagInput" class="modal-input" maxlength="24" value="' + escapeHtml(p.tag || '') + '" placeholder="ex.: luna">' +
+    '<label>Avatar (URL HTTPS ou caminho /static/)</label><input id="personaAvatarInput" class="modal-input" value="' + escapeHtml(p.avatar_image || '') + '" placeholder="https://...">',
+    '<button class="btn-sm btn-ghost" onclick="openPersonaManager()">Cancelar</button>' +
+    '<button class="btn-sm btn-primary" onclick="savePersona(\'' + (personaId || '') + '\')">Salvar</button>');
+}
+
+async function savePersona(personaId) {
+  const payload = {
+    name: document.getElementById('personaNameInput').value.trim(),
+    tag: document.getElementById('personaTagInput').value.trim().replace(/^@/, ''),
+    avatar_image: document.getElementById('personaAvatarInput').value.trim()
+  };
+  const res = await fetch(API + '/api/personas' + (personaId ? '/' + personaId : ''), {
+    method: personaId ? 'PUT' : 'POST',
+    headers: { ...authHeader(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return alert(data.detail || 'Não foi possível salvar o personagem');
+  await loadPersonas();
+  openPersonaManager();
+}
+
+async function deletePersona(personaId) {
+  if (!confirm('Excluir este personagem? As mensagens antigas não serão alteradas.')) return;
+  const res = await fetch(API + '/api/personas/' + personaId, { method: 'DELETE', headers: authHeader() });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return alert(data.detail || 'Não foi possível excluir o personagem');
+  if (selectedPersonaId === personaId) { selectedPersonaId = ''; localStorage.removeItem('lumina_persona_id'); }
+  await loadPersonas();
+  openPersonaManager();
+}
+
 function sendMessage(text, fileUrl) {
   const input = document.getElementById('msgInput');
   const rawContent = text !== undefined ? text : input.value;
@@ -5219,7 +5312,7 @@ function sendMessage(text, fileUrl) {
     return;
   }
 
-  const payload = { content: content || '', file_url: fileUrl || undefined };
+  const payload = { content: content || '', file_url: fileUrl || undefined, persona_id: selectedPersonaId || undefined };
   // Double-check: never send empty messages without file
   if (!payload.content.trim() && !payload.file_url) return;
   if (replyingTo) {
