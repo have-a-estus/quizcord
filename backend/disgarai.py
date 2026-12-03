@@ -117,6 +117,13 @@ def init_users_db():
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(user_id, blocked_id)
     )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS personas (
+        id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL,
+        tag TEXT NOT NULL, avatar_image TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(owner_id, tag)
+    )""")
     conn.commit()
     conn.close()
 
@@ -212,6 +219,11 @@ def init_messages_db():
         edited_at TIMESTAMP,
         timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )""")
+    c.execute("PRAGMA table_info(messages)")
+    message_columns = {row[1] for row in c.fetchall()}
+    for column, definition in (("persona_id", "TEXT"), ("persona_name", "TEXT"), ("persona_tag", "TEXT"), ("persona_avatar", "TEXT")):
+        if column not in message_columns:
+            c.execute("ALTER TABLE messages ADD COLUMN " + column + " " + definition)
     c.execute("""CREATE TABLE IF NOT EXISTS reactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         message_id INTEGER NOT NULL,
@@ -266,7 +278,8 @@ def _get_history(room_id: str, limit: int = 50):
     conn = get_db(MESSAGES_DB)
     c = conn.cursor()
     c.execute("""SELECT id, room_id, user_id, user_name, user_color, content, msg_type, file_url,
-        reply_to_id, reply_to_user, reply_to_content, edited_at, timestamp
+        reply_to_id, reply_to_user, reply_to_content, edited_at, timestamp,
+        persona_id, persona_name, persona_tag, persona_avatar
         FROM messages WHERE room_id = ? ORDER BY timestamp DESC LIMIT ?""", (room_id, limit))
     rows = c.fetchall()
     msgs = []
@@ -276,7 +289,17 @@ def _get_history(room_id: str, limit: int = 50):
         d = dict(r)
         uid = d.pop("user_id")
         user_ids.add(uid)
-        d["user"] = {"id": uid, "name": d.pop("user_name"), "color": d.pop("user_color")}
+        account_name = d.pop("user_name")
+        account_color = d.pop("user_color")
+        persona_id = d.pop("persona_id", None)
+        persona_name = d.pop("persona_name", None)
+        persona_tag = d.pop("persona_tag", None)
+        persona_avatar = d.pop("persona_avatar", None)
+        d["user"] = {"id": uid, "name": persona_name or account_name, "color": account_color}
+        if persona_avatar:
+            d["user"]["avatar_image"] = persona_avatar
+        if persona_id:
+            d["persona"] = {"id": persona_id, "tag": persona_tag, "name": persona_name, "avatar_image": persona_avatar}
         msg_ids.append(d["id"])
         msgs.append(d)
     # Buscar avatares dos usuários (banco separado)
@@ -289,7 +312,7 @@ def _get_history(room_id: str, limit: int = 50):
         conn2.close()
         for m in msgs:
             uid = m["user"]["id"]
-            if uid and uid in avatar_map:
+            if uid and uid in avatar_map and not m["user"].get("avatar_image"):
                 m["user"]["avatar_image"] = avatar_map[uid]
     # Buscar reações
     if msg_ids:
@@ -421,6 +444,86 @@ def require_user(request: Request):
     if not row:
         raise HTTPException(status_code=404, detail="Usuario nao encontrado")
     return dict(row)
+
+
+def _persona_fields(data):
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Dados do personagem invalidos")
+    name = str(data.get("name") or "").strip()
+    tag = str(data.get("tag") or "").strip().lower().lstrip("@")
+    avatar_image = str(data.get("avatar_image") or "").strip() or None
+    if not name or len(name) > 40:
+        raise HTTPException(status_code=400, detail="O nome deve ter entre 1 e 40 caracteres")
+    if not tag or len(tag) > 24 or not all(ch.isalnum() or ch in "_-" for ch in tag):
+        raise HTTPException(status_code=400, detail="Tag invalida")
+    if avatar_image and not (avatar_image.startswith("https://") or avatar_image.startswith("/static/")):
+        raise HTTPException(status_code=400, detail="Avatar deve ser URL HTTPS ou caminho /static/")
+    return name, tag, avatar_image
+
+
+@app.get("/api/personas")
+def list_personas(request: Request):
+    user = require_user(request)
+    conn = get_db(USERS_DB)
+    c = conn.cursor()
+    c.execute("SELECT id, name, tag, avatar_image FROM personas WHERE owner_id = ? ORDER BY name COLLATE NOCASE", (user["id"],))
+    rows = [dict(row) for row in c.fetchall()]
+    conn.close()
+    return rows
+
+
+@app.post("/api/personas")
+async def create_persona(request: Request):
+    user = require_user(request)
+    data = await request.json()
+    name, tag, avatar_image = _persona_fields(data)
+    persona_id = uuid.uuid4().hex[:12]
+    conn = get_db(USERS_DB)
+    c = conn.cursor()
+    try:
+        c.execute("INSERT INTO personas (id, owner_id, name, tag, avatar_image) VALUES (?, ?, ?, ?, ?)",
+                  (persona_id, user["id"], name, tag, avatar_image))
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        raise HTTPException(status_code=409, detail="Tag ja utilizada por voce")
+    conn.close()
+    return {"id": persona_id, "name": name, "tag": tag, "avatar_image": avatar_image}
+
+
+@app.put("/api/personas/{persona_id}")
+async def update_persona(persona_id: str, request: Request):
+    user = require_user(request)
+    data = await request.json()
+    name, tag, avatar_image = _persona_fields(data)
+    conn = get_db(USERS_DB)
+    c = conn.cursor()
+    try:
+        c.execute("UPDATE personas SET name=?, tag=?, avatar_image=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND owner_id=?",
+                  (name, tag, avatar_image, persona_id, user["id"]))
+        if c.rowcount == 0:
+            conn.close()
+            raise HTTPException(status_code=404, detail="Personagem nao encontrado")
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        raise HTTPException(status_code=409, detail="Tag ja utilizada por voce")
+    conn.close()
+    return {"id": persona_id, "name": name, "tag": tag, "avatar_image": avatar_image}
+
+
+@app.delete("/api/personas/{persona_id}")
+def delete_persona(persona_id: str, request: Request):
+    user = require_user(request)
+    conn = get_db(USERS_DB)
+    c = conn.cursor()
+    c.execute("DELETE FROM personas WHERE id=? AND owner_id=?", (persona_id, user["id"]))
+    deleted = c.rowcount
+    conn.commit()
+    conn.close()
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Personagem nao encontrado")
+    return {"ok": True}
 
 
 @app.get("/", response_class=FileResponse)
@@ -1371,20 +1474,45 @@ async def ws_endpoint(room_id: str, ws: WebSocket):
 
             content = data.get("content", "")
             file_url = data.get("file_url")
-            # Rejeita mensagens vazias (sem conteúdo e sem arquivo)
             if (not content or not content.strip()) and not file_url:
                 continue
             db_type = "image" if file_url else "text"
+
+            persona_id = data.get("persona_id") or None
+            persona = None
+            if persona_id:
+                if not isinstance(persona_id, str):
+                    await ws.send_text(json.dumps({"type": "error", "message": "Personagem invalido"}))
+                    continue
+                persona_conn = get_db(USERS_DB)
+                persona_cursor = persona_conn.cursor()
+                persona_cursor.execute("SELECT id, name, tag, avatar_image FROM personas WHERE id = ? AND owner_id = ?",
+                                       (persona_id, user["id"]))
+                persona_row = persona_cursor.fetchone()
+                persona_conn.close()
+                if not persona_row:
+                    await ws.send_text(json.dumps({"type": "error", "message": "Personagem nao pertence a sua conta"}))
+                    continue
+                persona = dict(persona_row)
+
+            display_user = dict(user)
+            if persona:
+                display_user.update({"name": persona["name"], "avatar_image": persona["avatar_image"] or user.get("avatar_image"),
+                                     "persona_id": persona["id"], "persona_tag": persona["tag"], "is_persona": True})
 
             conn = get_db(MESSAGES_DB)
             c = conn.cursor()
             reply_to_id = data.get("reply_to_id")
             reply_to_user = data.get("reply_to_user")
             reply_to_content = data.get("reply_to_content")
-            c.execute("""INSERT INTO messages (room_id, user_id, user_name, user_color, content, msg_type, file_url,
-                reply_to_id, reply_to_user, reply_to_content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            c.execute("""INSERT INTO messages (
+                room_id, user_id, user_name, user_color, content, msg_type, file_url,
+                reply_to_id, reply_to_user, reply_to_content, persona_id, persona_name, persona_tag, persona_avatar
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (room_id, user["id"] if not user.get("is_guest") else None, user["name"], user["color"],
-                 content, db_type, file_url, reply_to_id, reply_to_user, reply_to_content))
+                 content, db_type, file_url, reply_to_id, reply_to_user, reply_to_content,
+                 persona["id"] if persona else None, persona["name"] if persona else None,
+                 persona["tag"] if persona else None, persona["avatar_image"] if persona else None))
             msg_id = c.lastrowid
             conn.commit()
             conn.close()
@@ -1399,9 +1527,11 @@ async def ws_endpoint(room_id: str, ws: WebSocket):
             conn.commit()
             conn.close()
 
-            msg_broadcast = {"type": "message", "id": msg_id, "user": user, "content": content,
+            msg_broadcast = {"type": "message", "id": msg_id, "user": display_user, "content": content,
                 "file_url": file_url, "msg_type": db_type,
                 "reply_to_id": reply_to_id, "reply_to_user": reply_to_user, "reply_to_content": reply_to_content,
+                "persona": ({"id": persona["id"], "name": persona["name"], "tag": persona["tag"],
+                             "avatar_image": persona["avatar_image"]} if persona else None),
                 "timestamp": datetime.utcnow().isoformat() + "Z"}
             await manager.broadcast(room_id, msg_broadcast)
 
