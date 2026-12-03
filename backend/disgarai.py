@@ -278,7 +278,8 @@ def _get_history(room_id: str, limit: int = 50):
     conn = get_db(MESSAGES_DB)
     c = conn.cursor()
     c.execute("""SELECT id, room_id, user_id, user_name, user_color, content, msg_type, file_url,
-        reply_to_id, reply_to_user, reply_to_content, edited_at, timestamp
+        reply_to_id, reply_to_user, reply_to_content, edited_at, timestamp,
+        persona_id, persona_name, persona_tag, persona_avatar
         FROM messages WHERE room_id = ? ORDER BY timestamp DESC LIMIT ?""", (room_id, limit))
     rows = c.fetchall()
     msgs = []
