@@ -117,6 +117,13 @@ def init_users_db():
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(user_id, blocked_id)
     )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS personas (
+        id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL,
+        tag TEXT NOT NULL, avatar_image TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(owner_id, tag)
+    )""")
     conn.commit()
     conn.close()
 
