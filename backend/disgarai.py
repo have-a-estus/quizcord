@@ -289,7 +289,17 @@ def _get_history(room_id: str, limit: int = 50):
         d = dict(r)
         uid = d.pop("user_id")
         user_ids.add(uid)
-        d["user"] = {"id": uid, "name": d.pop("user_name"), "color": d.pop("user_color")}
+        account_name = d.pop("user_name")
+        account_color = d.pop("user_color")
+        persona_id = d.pop("persona_id", None)
+        persona_name = d.pop("persona_name", None)
+        persona_tag = d.pop("persona_tag", None)
+        persona_avatar = d.pop("persona_avatar", None)
+        d["user"] = {"id": uid, "name": persona_name or account_name, "color": account_color}
+        if persona_avatar:
+            d["user"]["avatar_image"] = persona_avatar
+        if persona_id:
+            d["persona"] = {"id": persona_id, "tag": persona_tag, "name": persona_name, "avatar_image": persona_avatar}
         msg_ids.append(d["id"])
         msgs.append(d)
     # Buscar avatares dos usuários (banco separado)
