@@ -219,6 +219,11 @@ def init_messages_db():
         edited_at TIMESTAMP,
         timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )""")
+    c.execute("PRAGMA table_info(messages)")
+    message_columns = {row[1] for row in c.fetchall()}
+    for column, definition in (("persona_id", "TEXT"), ("persona_name", "TEXT"), ("persona_tag", "TEXT"), ("persona_avatar", "TEXT")):
+        if column not in message_columns:
+            c.execute("ALTER TABLE messages ADD COLUMN " + column + " " + definition)
     c.execute("""CREATE TABLE IF NOT EXISTS reactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         message_id INTEGER NOT NULL,
