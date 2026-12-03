@@ -1474,20 +1474,45 @@ async def ws_endpoint(room_id: str, ws: WebSocket):
 
             content = data.get("content", "")
             file_url = data.get("file_url")
-            # Rejeita mensagens vazias (sem conteúdo e sem arquivo)
             if (not content or not content.strip()) and not file_url:
                 continue
             db_type = "image" if file_url else "text"
+
+            persona_id = data.get("persona_id") or None
+            persona = None
+            if persona_id:
+                if not isinstance(persona_id, str):
+                    await ws.send_text(json.dumps({"type": "error", "message": "Personagem invalido"}))
+                    continue
+                persona_conn = get_db(USERS_DB)
+                persona_cursor = persona_conn.cursor()
+                persona_cursor.execute("SELECT id, name, tag, avatar_image FROM personas WHERE id = ? AND owner_id = ?",
+                                       (persona_id, user["id"]))
+                persona_row = persona_cursor.fetchone()
+                persona_conn.close()
+                if not persona_row:
+                    await ws.send_text(json.dumps({"type": "error", "message": "Personagem nao pertence a sua conta"}))
+                    continue
+                persona = dict(persona_row)
+
+            display_user = dict(user)
+            if persona:
+                display_user.update({"name": persona["name"], "avatar_image": persona["avatar_image"] or user.get("avatar_image"),
+                                     "persona_id": persona["id"], "persona_tag": persona["tag"], "is_persona": True})
 
             conn = get_db(MESSAGES_DB)
             c = conn.cursor()
             reply_to_id = data.get("reply_to_id")
             reply_to_user = data.get("reply_to_user")
             reply_to_content = data.get("reply_to_content")
-            c.execute("""INSERT INTO messages (room_id, user_id, user_name, user_color, content, msg_type, file_url,
-                reply_to_id, reply_to_user, reply_to_content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            c.execute("""INSERT INTO messages (
+                room_id, user_id, user_name, user_color, content, msg_type, file_url,
+                reply_to_id, reply_to_user, reply_to_content, persona_id, persona_name, persona_tag, persona_avatar
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (room_id, user["id"] if not user.get("is_guest") else None, user["name"], user["color"],
-                 content, db_type, file_url, reply_to_id, reply_to_user, reply_to_content))
+                 content, db_type, file_url, reply_to_id, reply_to_user, reply_to_content,
+                 persona["id"] if persona else None, persona["name"] if persona else None,
+                 persona["tag"] if persona else None, persona["avatar_image"] if persona else None))
             msg_id = c.lastrowid
             conn.commit()
             conn.close()
@@ -1502,9 +1527,11 @@ async def ws_endpoint(room_id: str, ws: WebSocket):
             conn.commit()
             conn.close()
 
-            msg_broadcast = {"type": "message", "id": msg_id, "user": user, "content": content,
+            msg_broadcast = {"type": "message", "id": msg_id, "user": display_user, "content": content,
                 "file_url": file_url, "msg_type": db_type,
                 "reply_to_id": reply_to_id, "reply_to_user": reply_to_user, "reply_to_content": reply_to_content,
+                "persona": ({"id": persona["id"], "name": persona["name"], "tag": persona["tag"],
+                             "avatar_image": persona["avatar_image"]} if persona else None),
                 "timestamp": datetime.utcnow().isoformat() + "Z"}
             await manager.broadcast(room_id, msg_broadcast)
 
