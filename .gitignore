@@ -1,4 +1,32 @@
-static/download/*.zip 
-dist/ 
-build/ 
-*.spec 
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Local databases and user data
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Local exports and backups
+schema_local.txt
+*.bak
+
+# Build artifacts
+dist/
+build/
+*.spec
+
+# Downloaded archives
+static/download/*.zip
+backend/static/download/*.zip
+
+# Preserve original project exclusions
