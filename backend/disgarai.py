@@ -312,7 +312,7 @@ def _get_history(room_id: str, limit: int = 50):
         conn2.close()
         for m in msgs:
             uid = m["user"]["id"]
-            if uid and uid in avatar_map:
+            if uid and uid in avatar_map and not m["user"].get("avatar_image"):
                 m["user"]["avatar_image"] = avatar_map[uid]
     # Buscar reações
     if msg_ids:
@@ -444,6 +444,86 @@ def require_user(request: Request):
     if not row:
         raise HTTPException(status_code=404, detail="Usuario nao encontrado")
     return dict(row)
+
+
+def _persona_fields(data):
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Dados do personagem invalidos")
+    name = str(data.get("name") or "").strip()
+    tag = str(data.get("tag") or "").strip().lower().lstrip("@")
+    avatar_image = str(data.get("avatar_image") or "").strip() or None
+    if not name or len(name) > 40:
+        raise HTTPException(status_code=400, detail="O nome deve ter entre 1 e 40 caracteres")
+    if not tag or len(tag) > 24 or not all(ch.isalnum() or ch in "_-" for ch in tag):
+        raise HTTPException(status_code=400, detail="Tag invalida")
+    if avatar_image and not (avatar_image.startswith("https://") or avatar_image.startswith("/static/")):
+        raise HTTPException(status_code=400, detail="Avatar deve ser URL HTTPS ou caminho /static/")
+    return name, tag, avatar_image
+
+
+@app.get("/api/personas")
+def list_personas(request: Request):
+    user = require_user(request)
+    conn = get_db(USERS_DB)
+    c = conn.cursor()
+    c.execute("SELECT id, name, tag, avatar_image FROM personas WHERE owner_id = ? ORDER BY name COLLATE NOCASE", (user["id"],))
+    rows = [dict(row) for row in c.fetchall()]
+    conn.close()
+    return rows
+
+
+@app.post("/api/personas")
+async def create_persona(request: Request):
+    user = require_user(request)
+    data = await request.json()
+    name, tag, avatar_image = _persona_fields(data)
+    persona_id = uuid.uuid4().hex[:12]
+    conn = get_db(USERS_DB)
+    c = conn.cursor()
+    try:
+        c.execute("INSERT INTO personas (id, owner_id, name, tag, avatar_image) VALUES (?, ?, ?, ?, ?)",
+                  (persona_id, user["id"], name, tag, avatar_image))
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        raise HTTPException(status_code=409, detail="Tag ja utilizada por voce")
+    conn.close()
+    return {"id": persona_id, "name": name, "tag": tag, "avatar_image": avatar_image}
+
+
+@app.put("/api/personas/{persona_id}")
+async def update_persona(persona_id: str, request: Request):
+    user = require_user(request)
+    data = await request.json()
+    name, tag, avatar_image = _persona_fields(data)
+    conn = get_db(USERS_DB)
+    c = conn.cursor()
+    try:
+        c.execute("UPDATE personas SET name=?, tag=?, avatar_image=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND owner_id=?",
+                  (name, tag, avatar_image, persona_id, user["id"]))
+        if c.rowcount == 0:
+            conn.close()
+            raise HTTPException(status_code=404, detail="Personagem nao encontrado")
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        raise HTTPException(status_code=409, detail="Tag ja utilizada por voce")
+    conn.close()
+    return {"id": persona_id, "name": name, "tag": tag, "avatar_image": avatar_image}
+
+
+@app.delete("/api/personas/{persona_id}")
+def delete_persona(persona_id: str, request: Request):
+    user = require_user(request)
+    conn = get_db(USERS_DB)
+    c = conn.cursor()
+    c.execute("DELETE FROM personas WHERE id=? AND owner_id=?", (persona_id, user["id"]))
+    deleted = c.rowcount
+    conn.commit()
+    conn.close()
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Personagem nao encontrado")
+    return {"ok": True}
 
 
 @app.get("/", response_class=FileResponse)
